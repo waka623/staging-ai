@@ -6,7 +6,10 @@
   "loudness_lufs": -14,
   "font_badge": "fonts/NotoSansJP_900Black.ttf",
   "font_caption": "fonts/NotoSansJP_900Black.ttf",
-  "badge_style": { "pill_rgba": [0, 0, 0, 90] },
+  "badge_style_dark_pill": { "pill_rgba": [0, 0, 0, 90] },
+  "badge_style": { "pill_rgba": [255, 255, 255, 240], "text_color": "#1A1A1A", "radius_ratio": 0.12,
+                   "glow": false, "shadow": true, "border_rgba": [40, 40, 40, 255],
+                   "confetti_colors": ["#1A1A1A", "#E0245E", "#1D9BF0", "#F5A700"] },
 
   "color": {
     "saturation": [[0, 1.25], [20, 1.25], [40, 0.0], [60, 0.0]],
@@ -92,7 +95,7 @@
     { "id": "C13", "file": "C13.mp4", "in": 0, "dur": 5,
       "badges": [
         { "x": 0.5, "y": 0.22, "size": 96, "values": [[0, 0], [0.8, 0], [1.6, 1240]],
-          "color": "#FFE14A",
+          "color": "#E0245E",
           "alpha": [[0.3, 0], [0.5, 1]], "scale": [[0.3, 0.5], [0.55, 1.2], [0.8, 1.0]] }
       ],
       "captions": [ { "text": "その数字、\n誰のため？", "t0": 1.8, "t1": 5.0, "y": 0.62, "size": 96 } ] }

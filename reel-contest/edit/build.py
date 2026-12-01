@@ -95,13 +95,26 @@ class BadgeRenderer:
         img = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         bg = tuple(self.style["pill_rgba"])
-        d.rounded_rectangle([pad, pad, pad + w, pad + h], radius=h // 2, fill=bg)
+        radius = int(h * self.style.get("radius_ratio", 0.5))
+        if self.style.get("shadow"):
+            # 札の下に落ちる影
+            sh = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            o = max(2, size // 14)
+            ImageDraw.Draw(sh).rounded_rectangle([pad + o, pad + o, pad + w + o, pad + h + o],
+                                                 radius=radius, fill=(0, 0, 0, 110))
+            img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(size * 0.08)))
+            d = ImageDraw.Draw(img)
+        border = self.style.get("border_rgba")
+        d.rounded_rectangle([pad, pad, pad + w, pad + h], radius=radius, fill=bg,
+                            outline=tuple(border) if border else None,
+                            width=max(2, size // 18) if border else 0)
         rgb = hex_rgb(color)
-        # 光彩
-        glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(glow).text((pad + px - l, pad + py - t), text, font=font, fill=rgb + (200,))
-        glow = glow.filter(ImageFilter.GaussianBlur(size * 0.18))
-        img = Image.alpha_composite(img, glow)
+        if self.style.get("glow", True):
+            # 光彩
+            glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            ImageDraw.Draw(glow).text((pad + px - l, pad + py - t), text, font=font, fill=rgb + (200,))
+            glow = glow.filter(ImageFilter.GaussianBlur(size * 0.18))
+            img = Image.alpha_composite(img, glow)
         ImageDraw.Draw(img).text((pad + px - l, pad + py - t), text, font=font, fill=rgb + (255,))
         self.cache[key] = img
         return img
@@ -141,7 +154,7 @@ def draw_badges(canvas, badges, t, renderer, W, H):
         alpha = lerp_keys(b.get("alpha"), t, 1.0)
         if alpha <= 0.01:
             continue
-        color = b.get("color", "#FFFFFF")
+        color = b.get("color", renderer.style.get("text_color", "#FFFFFF"))
         bl = b.get("blink")
         if bl and bl["t0"] <= t <= bl["t1"]:
             if int((t - bl["t0"]) * bl.get("hz", 4) * 2) % 2 == 0:
@@ -186,7 +199,7 @@ def draw_confetti(canvas, cf, dt, ox, oy, renderer):
         px = ox + vx * dt
         py = oy + vy * dt + 0.5 * g * dt * dt
         txt = rnd.choice(cf.get("texts", ["+1", "+12", "+48", "+120", "+300", "♥"]))
-        col = rnd.choice(cf.get("colors", ["#FFFFFF", "#FFD84A", "#FF6FA8", "#59D8FF"]))
+        col = rnd.choice(cf.get("colors", renderer.style.get("confetti_colors", ["#FFFFFF", "#FFD84A", "#FF6FA8", "#59D8FF"])))
         img = renderer.image(txt, rnd.randint(22, 40), col)
         a = max(0.0, 1 - dt / life)
         img = img.copy()
