@@ -1,94 +1,143 @@
-"""警備スタッフ募集バナー合成スクリプト。
-使い方: python3 make_banner.py [photo1.png photo2.png photo3.png]
-写真を省略するとプレースホルダー背景で出力。"""
+"""警備スタッフ募集バナー合成スクリプト（1080x1080）。
+使い方: python3 make_banner.py photos/photo1.png photos/photo2.png photos/photo3.png
+
+ルール
+- フォント: Noto Sans CJK JP の Bold / Regular の2種のみ（apt: fonts-noto-cjk）
+- 色: ベース=白 / メイン=紺 / アクセント=黄 の3色のみ
+- 文字サイズの優先順位:
+    1. 警備スタッフ募集中！（最大）
+    2. 日給12,000円〜
+    3. 未経験者歓迎 / 週2日〜OK
+    4. まずはお気軽にご応募ください（本文）
+    5. 社名（最小）
+"""
 import sys
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont
 
 W = H = 1080
-FONT = "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf"
-NAVY = (12, 35, 84); YELLOW = (255, 204, 0); RED = (220, 30, 40); WHITE = (255, 255, 255)
+BOLD = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+REG = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
 
-def f(size): return ImageFont.truetype(FONT, size)
+BASE = (255, 255, 255)   # ベース
+MAIN = (13, 38, 89)      # メイン（紺）
+ACCENT = (255, 210, 0)   # アクセント（黄）
 
-def text(d, xy, s, size, fill, stroke=0, sfill=None, anchor="la", bold=True):
-    sw = max(stroke, (2 if size >= 40 else 1) if bold else 0)
-    d.text(xy, s, font=f(size), fill=fill, anchor=anchor,
-           stroke_width=sw, stroke_fill=sfill if stroke else fill)
+# 文字サイズ（階層）
+S_HEAD = 104     # 1
+S_WAGE = 92      # 2（数字）
+S_WAGE_SUB = 40  #   日給・円〜
+S_POINT = 46     # 3
+S_BODY = 38      # 4
+S_CORP = 28      # 5
 
-def load_photo(path, seed):
-    if path:
-        im = Image.open(path).convert("RGB")
-        s = min(im.size); im = im.crop(((im.width-s)//2, (im.height-s)//2, (im.width+s)//2, (im.height+s)//2))
-        return im.resize((W, H), Image.LANCZOS)
-    # placeholder: 明るい空グラデ＋人物シルエット
-    im = Image.new("RGB", (W, H)); d = ImageDraw.Draw(im)
-    for y in range(H):
-        t = y / H; d.line([(0, y), (W, y)], fill=(int(150+80*t), int(200+40*t), 255))
-    cx = [760, 800, 540][seed]
-    d.ellipse([cx-90, 380, cx+90, 560], fill=(235, 200, 170))
-    d.rectangle([cx-115, 330, cx+115, 400], fill=NAVY); d.rectangle([cx-140, 385, cx+140, 410], fill=NAVY)
-    d.rounded_rectangle([cx-200, 560, cx+200, 1080], 60, fill=NAVY)
-    text(d, (cx, 820), "写真差し替え", 34, WHITE, anchor="mm", bold=False)
-    return im
 
-def badge(d, c, r, lines, bg, fg):
-    d.ellipse([c[0]-r, c[1]-r, c[0]+r, c[1]+r], fill=bg, outline=WHITE, width=6)
-    n = len(lines); step = r*0.55
-    for i, (s, size) in enumerate(lines):
-        text(d, (c[0], c[1] + (i-(n-1)/2)*step), s, size, fg, anchor="mm")
+def font(size, bold=True):
+    return ImageFont.truetype(BOLD if bold else REG, size, index=0)
 
-def footer(d, y=930):
-    d.rectangle([0, y, W, H], fill=NAVY)
-    d.rectangle([0, y, W, y+8], fill=YELLOW)
-    text(d, (W//2, y+50), "まずはお気軽にご応募ください", 46, WHITE, anchor="mm")
-    text(d, (W//2, y+112), "中央警備保障株式会社", 34, YELLOW, anchor="mm")
 
-def layout_a(photo):  # 左テキストパネル
-    im = photo.copy(); ov = Image.new("RGBA", (W, H), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
-    for x in range(620):
-        a = 235 if x < 440 else int(235*(620-x)/180)
-        od.line([(x, 0), (x, H)], fill=(255, 255, 255, a))
-    im = Image.alpha_composite(im.convert("RGBA"), ov); d = ImageDraw.Draw(im)
-    d.rectangle([60, 70, 520, 130], fill=NAVY)
-    text(d, (290, 100), "施設・交通誘導・イベント", 30, WHITE, anchor="mm", bold=False)
-    text(d, (60, 160), "警備スタッフ", 82, NAVY)
-    text(d, (60, 260), "募集中！", 120, RED, stroke=6, sfill=WHITE)
-    for i, s in enumerate(["未経験者歓迎", "週2日〜OK"]):
-        y = 430 + i*95
-        d.rounded_rectangle([60, y, 470, y+76], 38, fill=YELLOW)
-        text(d, (265, y+38), s, 46, NAVY, anchor="mm")
-    text(d, (60, 650), "日給", 48, NAVY)
-    text(d, (165, 615), "12,000", 104, RED, stroke=5, sfill=WHITE)
-    x = 165 + d.textlength("12,000", font=f(104)) + 12
-    text(d, (x, 680), "円〜", 48, NAVY)
+def tw(d, s, size, bold=True):
+    return d.textlength(s, font=font(size, bold))
+
+
+def put(d, xy, s, size, fill, bold=True, anchor="la"):
+    d.text(xy, s, font=font(size, bold), fill=fill, anchor=anchor)
+
+
+def run(d, x, y, parts, anchor_center=False):
+    """parts=[(text,size,fill)] をベースライン y で横に並べる。"""
+    total = sum(tw(d, s, sz) for s, sz, _ in parts)
+    if anchor_center:
+        x -= total / 2
+    for s, sz, c in parts:
+        put(d, (x, y), s, sz, c, anchor="ls")
+        x += tw(d, s, sz)
+    return total
+
+
+def wage(d, x, y, fg, unit, center=False):
+    return run(d, x, y, [("日給", S_WAGE_SUB, unit), ("12,000", S_WAGE, fg), ("円〜", S_WAGE_SUB, unit)], center)
+
+
+def chip(d, x, y, s, bg, fg, pad=26, h=74):
+    w = tw(d, s, S_POINT) + pad * 2
+    d.rounded_rectangle([x, y, x + w, y + h], h // 2, fill=bg)
+    put(d, (x + w / 2, y + h / 2), s, S_POINT, fg, anchor="mm")
+    return w
+
+
+def footer(d):
+    y = 940
+    d.rectangle([0, y, W, H], fill=MAIN)
+    d.rectangle([0, y, W, y + 6], fill=ACCENT)
+    put(d, (W // 2, y + 52), "まずはお気軽にご応募ください", S_BODY, BASE, anchor="mm")
+    put(d, (W // 2, y + 105), "中央警備保障株式会社", S_CORP, ACCENT, bold=False, anchor="mm")
+
+
+def load_photo(path):
+    im = Image.open(path).convert("RGB")
+    s = min(im.size)
+    im = im.crop(((im.width - s) // 2, (im.height - s) // 2, (im.width + s) // 2, (im.height + s) // 2))
+    return im.resize((W, H), Image.LANCZOS).convert("RGBA")
+
+
+def overlay(im, draw_fn):
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw_fn(ImageDraw.Draw(ov))
+    return Image.alpha_composite(im, ov)
+
+
+def layout_a(im):
+    """人物右・左に白パネル"""
+    def panel(od):
+        for x in range(640):
+            a = 240 if x < 520 else int(240 * (640 - x) / 120)
+            od.line([(x, 0), (x, H)], fill=BASE + (a,))
+    im = overlay(im, panel); d = ImageDraw.Draw(im)
+    put(d, (56, 70), "警備スタッフ", S_HEAD - 22, MAIN)
+    # 最重要語「募集中！」を最大に。黄色マーカーで強調
+    bb = d.textbbox((56, 160), "募集中！", font=font(S_HEAD + 30))
+    d.rectangle([bb[0] - 6, bb[3] - 34, bb[2] + 6, bb[3] + 8], fill=ACCENT)
+    put(d, (56, 160), "募集中！", S_HEAD + 30, MAIN)
+    d.rounded_rectangle([48, 380, 600, 530], 20, fill=MAIN)
+    wage(d, 324, 492, ACCENT, BASE, center=True)
+    chip(d, 56, 580, "未経験者歓迎", ACCENT, MAIN)
+    chip(d, 56, 680, "週2日〜OK", ACCENT, MAIN)
     footer(d); return im
 
-def layout_b(photo):  # 上部見出し＋右下円バッジ
-    im = photo.convert("RGBA"); ov = Image.new("RGBA", (W, H), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
-    od.polygon([(0, 0), (W, 0), (W, 250), (0, 330)], fill=(12, 35, 84, 235))
-    im = Image.alpha_composite(im, ov); d = ImageDraw.Draw(im)
-    text(d, (60, 50), "未経験者歓迎！", 44, YELLOW)
-    text(d, (60, 115), "警備スタッフ募集中！", 92, WHITE)
-    badge(d, (220, 520), 170, [("日給", 40), ("12,000", 72), ("円〜", 40)], RED, WHITE)
-    badge(d, (190, 790), 120, [("週2日〜", 44), ("OK", 54)], YELLOW, NAVY)
+
+def layout_b(im):
+    """上に紺帯の見出し・空に条件"""
+    im = overlay(im, lambda od: od.rectangle([0, 0, W, 210], fill=MAIN + (245,)))
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 210, W, 218], fill=ACCENT)
+    put(d, (W // 2, 108), "警備スタッフ募集中！", S_HEAD, BASE, anchor="mm")
+    c = (240, 440); r = 175
+    d.ellipse([c[0] - r, c[1] - r, c[0] + r, c[1] + r], fill=ACCENT)
+    put(d, (c[0], c[1] - 70), "日給", S_WAGE_SUB, MAIN, anchor="mm")
+    put(d, (c[0], c[1] + 10), "12,000", S_WAGE - 8, MAIN, anchor="mm")
+    put(d, (c[0], c[1] + 88), "円〜", S_WAGE_SUB, MAIN, anchor="mm")
+    chip(d, 60, 680, "未経験者歓迎", MAIN, BASE)
+    chip(d, 60, 778, "週2日〜OK", MAIN, BASE)
     footer(d); return im
 
-def layout_c(photo):  # 顔を避けて下部に見出し＋3項目
-    im = photo.convert("RGBA"); ov = Image.new("RGBA", (W, H), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
-    od.rectangle([0, 520, W, 930], fill=(255, 255, 255, 235))
-    im = Image.alpha_composite(im, ov); d = ImageDraw.Draw(im)
-    d.rectangle([0, 520, W, 528], fill=NAVY)
-    text(d, (W//2, 600), "警備スタッフ募集中！", 84, NAVY, anchor="mm")
-    items = [("未経験者", "歓迎"), ("週2日〜", "OK"), ("日給", "12,000円〜")]
-    for i, (a, b) in enumerate(items):
-        cx = 190 + i*350
-        d.rounded_rectangle([cx-165, 690, cx+165, 900], 24, fill=NAVY if i < 2 else RED)
-        text(d, (cx, 755), a, 44, YELLOW if i < 2 else WHITE, anchor="mm")
-        text(d, (cx, 840), b, 58 if i < 2 else 48, WHITE, anchor="mm")
+
+def layout_c(im):
+    """顔を避けて下部に白パネル"""
+    im = overlay(im, lambda od: od.rectangle([0, 500, W, 940], fill=BASE + (240,)))
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 500, W, 508], fill=ACCENT)
+    put(d, (W // 2, 575), "警備スタッフ募集中！", S_HEAD - 8, MAIN, anchor="mm")
+    d.rounded_rectangle([140, 650, 940, 780], 20, fill=MAIN)
+    wage(d, W / 2, 752, ACCENT, BASE, center=True)
+    w1 = tw(d, "未経験者歓迎", S_POINT) + 52
+    w2 = tw(d, "週2日〜OK", S_POINT) + 52
+    x = (W - (w1 + w2 + 30)) / 2
+    chip(d, x, 815, "未経験者歓迎", ACCENT, MAIN)
+    chip(d, x + w1 + 30, 815, "週2日〜OK", ACCENT, MAIN)
     footer(d); return im
+
 
 if __name__ == "__main__":
-    paths = sys.argv[1:] + [None]*3
-    for i, fn in enumerate([layout_a, layout_b, layout_c]):
-        out = fn(load_photo(paths[i], i)).convert("RGB")
-        out.save(f"banner_{i+1}.png"); print("saved", f"banner_{i+1}.png", out.size)
+    for i, (fn, p) in enumerate(zip([layout_a, layout_b, layout_c], sys.argv[1:4])):
+        out = fn(load_photo(p)).convert("RGB")
+        out.save(f"banner_{i + 1}.png"); print("saved", f"banner_{i + 1}.png", out.size)
