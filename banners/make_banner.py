@@ -73,19 +73,18 @@ def layout_b(photo):  # 上部見出し＋右下円バッジ
     badge(d, (190, 790), 120, [("週2日〜", 44), ("OK", 54)], YELLOW, NAVY)
     footer(d); return im
 
-def layout_c(photo):  # 中央下帯＋アイコン行
+def layout_c(photo):  # 顔を避けて下部に見出し＋3項目
     im = photo.convert("RGBA"); ov = Image.new("RGBA", (W, H), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
-    od.rectangle([0, 40, W, 230], fill=(255, 255, 255, 230))
-    od.rectangle([0, 690, W, 930], fill=(255, 255, 255, 235))
+    od.rectangle([0, 520, W, 930], fill=(255, 255, 255, 235))
     im = Image.alpha_composite(im, ov); d = ImageDraw.Draw(im)
-    text(d, (W//2, 100), "警備スタッフ", 78, NAVY, anchor="mm")
-    text(d, (W//2, 185), "募集中！", 84, RED, anchor="mm")
+    d.rectangle([0, 520, W, 528], fill=NAVY)
+    text(d, (W//2, 600), "警備スタッフ募集中！", 84, NAVY, anchor="mm")
     items = [("未経験者", "歓迎"), ("週2日〜", "OK"), ("日給", "12,000円〜")]
     for i, (a, b) in enumerate(items):
         cx = 190 + i*350
-        d.rounded_rectangle([cx-165, 715, cx+165, 905], 24, fill=NAVY if i < 2 else RED)
-        text(d, (cx, 770), a, 42, YELLOW if i < 2 else WHITE, anchor="mm")
-        text(d, (cx, 850), b, 54 if i < 2 else 46, WHITE, anchor="mm")
+        d.rounded_rectangle([cx-165, 690, cx+165, 900], 24, fill=NAVY if i < 2 else RED)
+        text(d, (cx, 755), a, 44, YELLOW if i < 2 else WHITE, anchor="mm")
+        text(d, (cx, 840), b, 58 if i < 2 else 48, WHITE, anchor="mm")
     footer(d); return im
 
 if __name__ == "__main__":
