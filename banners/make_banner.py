@@ -137,7 +137,17 @@ def layout_c(im):
     footer(d); return im
 
 
+PALETTES = {"navy": (13, 38, 89), "green": (0, 112, 74)}
+
 if __name__ == "__main__":
-    for i, (fn, p) in enumerate(zip([layout_a, layout_b, layout_c], sys.argv[1:4])):
+    # 使い方: python3 make_banner.py [--color navy|green] photo1 photo2 photo3
+    args = sys.argv[1:]
+    color = "navy"
+    if args and args[0] == "--color":
+        color, args = args[1], args[2:]
+    MAIN = PALETTES[color]
+    suffix = "" if color == "navy" else f"_{color}"
+    for i, (fn, p) in enumerate(zip([layout_a, layout_b, layout_c], args[:3])):
         out = fn(load_photo(p)).convert("RGB")
-        out.save(f"banner_{i + 1}.png"); print("saved", f"banner_{i + 1}.png", out.size)
+        name = f"banner_{i + 1}{suffix}.png"
+        out.save(name); print("saved", name, out.size)
