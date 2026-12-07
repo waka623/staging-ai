@@ -137,17 +137,126 @@ def layout_c(im):
     footer(d); return im
 
 
+# ---------- v2: 独創的レイアウト ----------
+import math
+
+
+def footer_slant(d):
+    """斜めカットのフッター"""
+    d.polygon([(0, 958), (W, 918), (W, H), (0, H)], fill=MAIN)
+    d.line([(0, 958), (W, 918)], fill=ACCENT, width=8)
+    put(d, (W // 2, 1000), "まずはお気軽にご応募ください", S_BODY, BASE, anchor="mm")
+    put(d, (W // 2, 1050), "中央警備保障株式会社", S_CORP, ACCENT, bold=False, anchor="mm")
+
+
+def shield_pts(x0, y0, w, h, n=40):
+    """警備の象徴・盾（エンブレム）形"""
+    x1, cx, ym, yb = x0 + w, x0 + w / 2, y0 + h * 0.52, y0 + h
+    pts = [(x0, y0 + 30), (cx - 40, y0 + 30), (cx, y0), (cx + 40, y0 + 30), (x1, y0 + 30), (x1, ym)]
+    for i in range(1, n + 1):  # 右辺→下の尖り（2次ベジェ）
+        t = i / n
+        pts.append(((1 - t) ** 2 * x1 + 2 * (1 - t) * t * x1 + t * t * cx,
+                    (1 - t) ** 2 * ym + 2 * (1 - t) * t * (yb - h * 0.12) + t * t * yb))
+    for i in range(1, n):
+        t = i / n
+        pts.append(((1 - t) ** 2 * cx + 2 * (1 - t) * t * x0 + t * t * x0,
+                    (1 - t) ** 2 * yb + 2 * (1 - t) * t * (yb - h * 0.12) + t * t * ym))
+    return pts
+
+
+def star_pts(cx, cy, r1, r2, n=22):
+    return [(cx + (r1 if i % 2 == 0 else r2) * math.cos(math.pi * i / n - math.pi / 2),
+             cy + (r1 if i % 2 == 0 else r2) * math.sin(math.pi * i / n - math.pi / 2)) for i in range(2 * n)]
+
+
+def layout_a2(im):
+    """エンブレム（盾）型：警備会社の信頼感をモチーフ化"""
+    d = ImageDraw.Draw(im)
+    x0, y0, w, h = 40, 40, 580, 720
+    d.polygon(shield_pts(x0 - 10, y0 - 10, w + 20, h + 22), fill=BASE)
+    d.polygon(shield_pts(x0, y0, w, h), fill=MAIN)
+    d.polygon(shield_pts(x0 + 18, y0 + 18, w - 36, h - 34), outline=ACCENT, width=4)
+    cx = x0 + w / 2
+    put(d, (cx, 150), "警備スタッフ", 74, BASE, anchor="mm")
+    put(d, (cx, 280), "募集中！", 128, ACCENT, anchor="mm")
+    d.line([(cx - 200, 370), (cx + 200, 370)], fill=BASE, width=3)
+    put(d, (cx, 420), "日給", S_WAGE_SUB, BASE, anchor="mm")
+    run(d, cx, 545, [("12,000", S_WAGE + 8, BASE), ("円〜", S_WAGE_SUB, BASE)], True)
+    w1 = chip(d, 40, 790, "未経験者歓迎", ACCENT, MAIN)
+    chip(d, 40 + w1 + 20, 790, "週2日〜OK", ACCENT, MAIN)
+    footer_slant(d); return im
+
+
+def layout_b2(im):
+    """交通誘導のバリケード柄の斜め帯＋吹き出し＋星形バッジ"""
+    bw, bh, st = 1500, 250, 34
+    band = Image.new("RGBA", (bw, bh), (0, 0, 0, 0)); bd = ImageDraw.Draw(band)
+    bd.rectangle([0, 0, bw, bh], fill=MAIN)
+    for yy in (0, bh - st):  # 上下にゼブラ柄
+        bd.rectangle([0, yy, bw, yy + st], fill=ACCENT)
+        for x in range(-st, bw + st, st * 2):
+            bd.polygon([(x, yy + st), (x + st, yy), (x + st * 2, yy), (x + st, yy + st)], fill=MAIN)
+    put(bd, (bw / 2, bh / 2 + 2), "警備スタッフ募集中！", S_HEAD, BASE, anchor="mm")
+    band = band.rotate(5, resample=Image.BICUBIC, expand=True)
+    im.alpha_composite(band, (int(W / 2 - band.width / 2), 175 - band.height // 2))
+    d = ImageDraw.Draw(im)
+    # 星形の給与バッジ
+    c = (240, 560)
+    d.polygon(star_pts(*c, 200, 172), fill=BASE)
+    d.polygon(star_pts(*c, 186, 160), fill=ACCENT)
+    put(d, (c[0], c[1] - 72), "日給", S_WAGE_SUB, MAIN, anchor="mm")
+    put(d, (c[0], c[1] + 8), "12,000", S_WAGE - 6, MAIN, anchor="mm")
+    put(d, (c[0], c[1] + 86), "円〜", S_WAGE_SUB, MAIN, anchor="mm")
+    # 人物の吹き出し
+    bx0, by0, bx1, by1 = 470, 360, 830, 450
+    d.polygon([(760, by1 - 4), (830, by1 - 4), (880, 520)], fill=BASE)
+    d.rounded_rectangle([bx0, by0, bx1, by1], 45, fill=BASE)
+    put(d, ((bx0 + bx1) / 2, (by0 + by1) / 2), "未経験者歓迎！", S_POINT, MAIN, anchor="mm")
+    chip(d, 70, 805, "週2日〜OK", MAIN, BASE)
+    footer_slant(d); return im
+
+
+def layout_c2(im):
+    """斜めパネル＋チケット型の給与表示（イベント警備モチーフ）"""
+    d = ImageDraw.Draw(im)
+    d.polygon([(0, 545), (W, 475), (W, H), (0, H)], fill=MAIN)
+    d.line([(0, 545), (W, 475)], fill=ACCENT, width=10)
+    put(d, (W // 2, 600), "警備スタッフ募集中！", S_HEAD - 8, BASE, anchor="mm")
+    # チケット
+    tx0, ty0, tx1, ty1 = 150, 670, 930, 810
+    d.rounded_rectangle([tx0, ty0, tx1, ty1], 14, fill=ACCENT)
+    for x in (tx0, tx1):
+        d.ellipse([x - 26, (ty0 + ty1) / 2 - 26, x + 26, (ty0 + ty1) / 2 + 26], fill=MAIN)
+    for x in range(tx0 + 40, tx1 - 30, 24):
+        d.line([(x, ty0 + 14), (x + 12, ty0 + 14)], fill=MAIN, width=3)
+        d.line([(x, ty1 - 14), (x + 12, ty1 - 14)], fill=MAIN, width=3)
+    wage(d, W / 2, 775, MAIN, MAIN, center=True)
+    w1 = tw(d, "未経験者歓迎", S_POINT) + 52
+    w2 = tw(d, "週2日〜OK", S_POINT) + 52
+    x = (W - (w1 + w2 + 30)) / 2
+    chip(d, x, 835, "未経験者歓迎", BASE, MAIN)
+    chip(d, x + w1 + 30, 835, "週2日〜OK", BASE, MAIN)
+    d.line([(340, 935), (740, 935)], fill=ACCENT, width=3)
+    put(d, (W // 2, 985), "まずはお気軽にご応募ください", S_BODY, BASE, anchor="mm")
+    put(d, (W // 2, 1040), "中央警備保障株式会社", S_CORP, ACCENT, bold=False, anchor="mm")
+    return im
+
+
 PALETTES = {"navy": (13, 38, 89), "green": (0, 112, 74)}
 
 if __name__ == "__main__":
-    # 使い方: python3 make_banner.py [--color navy|green] photo1 photo2 photo3
+    # 使い方: python3 make_banner.py [--color navy|green] [--v2] photo1 photo2 photo3
     args = sys.argv[1:]
     color = "navy"
     if args and args[0] == "--color":
         color, args = args[1], args[2:]
+    v2 = bool(args and args[0] == "--v2")
+    if v2:
+        args = args[1:]
     MAIN = PALETTES[color]
-    suffix = "" if color == "navy" else f"_{color}"
-    for i, (fn, p) in enumerate(zip([layout_a, layout_b, layout_c], args[:3])):
+    suffix = ("_v2" if v2 else "") + ("" if color == "navy" else f"_{color}")
+    layouts = [layout_a2, layout_b2, layout_c2] if v2 else [layout_a, layout_b, layout_c]
+    for i, (fn, p) in enumerate(zip(layouts, args[:3])):
         out = fn(load_photo(p)).convert("RGB")
         name = f"banner_{i + 1}{suffix}.png"
         out.save(name); print("saved", name, out.size)
