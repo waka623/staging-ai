@@ -1899,8 +1899,8 @@
   {
    "id": "N23H",
    "file": "vids_anime_v1_clean.mp4",
-   "in": 13.86,
-   "src_dur": 0.06,
+   "in": 13.84,
+   "src_dur": 0.2,
    "speed": 0.5,
    "dur": 1.2,
    "interp": true,
@@ -1970,8 +1970,8 @@
   {
    "id": "N23B",
    "file": "vids_anime_v1_clean.mp4",
-   "in": 13.92,
-   "src_dur": 0.22,
+   "in": 13.96,
+   "src_dur": 0.18,
    "speed": 0.5,
    "dur": 2.0,
    "interp": true,
