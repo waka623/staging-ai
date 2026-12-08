@@ -206,13 +206,19 @@ def draw_badges(canvas, badges, t, renderer, W, H):
         img = renderer.image(text, max(8, int(b.get("size", 64) * scale)), color, tail,
                              b.get("icon", False), b.get("label"))
         tip = img.info.get("tip")
+        mist = b.get("mist")
+        drift = 0
+        if mist:
+            mp = min(max((t - mist["t0"]) / (mist["t1"] - mist["t0"]), 0.0), 1.0)
+            if mp > 0:
+                img, tip, drift = mist_effect(img, tip, mp, b.get("size", 64) * scale, t)
         if alpha < 1:
             a = img.getchannel("A").point(lambda p: int(p * alpha))
             img = img.copy()
             img.putalpha(a)
         if tail:
             bob = math.sin(t * 2.4) * H * 0.003
-            cx, cy = int(x * W + sx - tip[0]), int(y * H + sy + bob - tip[1])
+            cx, cy = int(x * W + sx - tip[0]), int(y * H + sy + bob - tip[1] - drift)
             cy = max(cy, int(-H * 0.005))  # 画面の上にはみ出す場合は下げる（頭に少し重なる）
             pad_x = int(img.width * 0.12)
             cx = min(max(cx, -pad_x), W - img.width + pad_x)  # 左右にはみ出さない
@@ -223,6 +229,26 @@ def draw_badges(canvas, badges, t, renderer, W, H):
         cf = b.get("confetti")
         if cf and t >= cf["t0"]:
             draw_confetti(canvas, cf, t - cf["t0"], x * W, y * H, renderer)
+
+
+def mist_effect(img, tip, p, size, t):
+    """もやのようにぼやけ、上へ流れながら薄れていく"""
+    m = int(size * 1.6)
+    big = Image.new("RGBA", (img.width + m * 2, img.height + m * 2), (0, 0, 0, 0))
+    e = p * p * (3 - 2 * p)
+    # 本体：だんだんぼやけて薄くなる
+    core = img.filter(ImageFilter.GaussianBlur(size * 0.22 * e)) if e > 0.02 else img
+    core = core.copy()
+    core.putalpha(core.getchannel("A").point(lambda v: int(v * (1 - e * 0.85))))
+    big.alpha_composite(core, (m, m))
+    # 立ちのぼる煙の筋：上へずれた半透明のぼかしを重ねる
+    for k in range(4):
+        dy = int(size * (0.35 + 0.35 * k) * e)
+        dx = int(math.sin(t * 1.7 + k * 1.9) * size * 0.25 * e)
+        g = img.filter(ImageFilter.GaussianBlur(size * (0.25 + 0.12 * k) * max(e, 0.1)))
+        g.putalpha(g.getchannel("A").point(lambda v, k=k: int(v * 0.45 * e * (1 - e) * 1.8 / (k + 1))))
+        big.alpha_composite(g, (m + dx, max(0, m - dy)))
+    return big, (tip[0] + m, tip[1] + m), size * 0.5 * e
 
 
 def draw_confetti(canvas, cf, dt, ox, oy, renderer):
