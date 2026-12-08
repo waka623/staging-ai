@@ -82,8 +82,8 @@ class BadgeRenderer:
         self.style = style
         self.cache = {}
 
-    def image(self, text, size, color):
-        key = (text, size, color)
+    def image(self, text, size, color, tail=False):
+        key = (text, size, color, tail)
         if key in self.cache:
             return self.cache[key]
         font = ImageFont.truetype(str(self.font_path), size)
@@ -92,7 +92,8 @@ class BadgeRenderer:
         px, py = int(size * 0.45), int(size * 0.28)
         w, h = tw + px * 2, th + py * 2
         pad = int(size * 0.5)  # 光彩のぶんの余白
-        img = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
+        tl = int(size * 0.42) if tail else 0  # しっぽの長さ
+        img = Image.new("RGBA", (w + pad * 2, h + pad * 2 + tl), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         bg = tuple(self.style["pill_rgba"])
         radius = int(h * self.style.get("radius_ratio", 0.5))
@@ -105,9 +106,17 @@ class BadgeRenderer:
             img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(size * 0.08)))
             d = ImageDraw.Draw(img)
         border = self.style.get("border_rgba")
+        bw = max(2, size // 18) if border else 0
+        cxm = pad + w / 2
+        tri = [(cxm - size * 0.28, pad + h - bw), (cxm + size * 0.28, pad + h - bw), (cxm, pad + h + tl)]
+        if tail and border:
+            d.polygon([(tri[0][0] - bw, tri[0][1]), (tri[1][0] + bw, tri[1][1]), (cxm, tri[2][1] + bw * 1.6)],
+                      fill=tuple(border))
         d.rounded_rectangle([pad, pad, pad + w, pad + h], radius=radius, fill=bg,
-                            outline=tuple(border) if border else None,
-                            width=max(2, size // 18) if border else 0)
+                            outline=tuple(border) if border else None, width=bw)
+        if tail:
+            d.polygon(tri, fill=bg)
+        img.info["tip"] = (int(cxm), pad + h + tl)
         rgb = hex_rgb(color)
         if self.style.get("glow", True):
             # 光彩
@@ -173,12 +182,19 @@ def draw_badges(canvas, badges, t, renderer, W, H):
         if sh and sh.get("t0", 0) <= t <= sh.get("t1", 1e9):
             sx = math.sin(t * 53.1) * sh["px"]
             sy = math.cos(t * 47.3) * sh["px"]
-        img = renderer.image(text, max(8, int(b.get("size", 64) * scale)), color)
+        tail = b.get("tail", False)
+        img = renderer.image(text, max(8, int(b.get("size", 64) * scale)), color, tail)
+        tip = img.info.get("tip")
         if alpha < 1:
             a = img.getchannel("A").point(lambda p: int(p * alpha))
             img = img.copy()
             img.putalpha(a)
-        cx, cy = int(x * W + sx - img.width / 2), int(y * H + sy - img.height / 2)
+        if tail:
+            bob = math.sin(t * 2.4) * H * 0.003
+            cx, cy = int(x * W + sx - tip[0]), int(y * H + sy + bob - tip[1])
+            cy = max(cy, int(-H * 0.005))  # 画面の上にはみ出す場合は下げる（頭に少し重なる）
+        else:
+            cx, cy = int(x * W + sx - img.width / 2), int(y * H + sy - img.height / 2)
         canvas.paste(img, (cx, cy), img)
 
         cf = b.get("confetti")
@@ -293,6 +309,34 @@ def toonify(rgb, opt):
 
 
 
+def kb_map(kb, u, SW, SH, W, H):
+    """kb の切り出し：画面上の座標 = (元映像の座標 - (x0, y0)) * s"""
+    e = u * u * (3 - 2 * u) if kb.get("ease", True) else u
+    z0, z1 = kb.get("z", [1.0, 1.0])
+    (ax, ay), (bx, by) = kb.get("c", [[0.5, 0.5], [0.5, 0.5]])
+    z = z0 + (z1 - z0) * e
+    ch = SH / z
+    cw = ch * W / H
+    cx = min(max((ax + (bx - ax) * e) * SW, cw / 2), SW - cw / 2)
+    cy = min(max((ay + (by - ay) * e) * SH, ch / 2), SH - ch / 2)
+    return H / ch, cx - cw / 2, cy - ch / 2
+
+
+def place_anchors(badges, kb, u, t, SW, SH, W, H):
+    s, x0, y0 = kb_map(kb, u, SW, SH, W, H)
+    for b in badges:
+        a = b.get("anchor")
+        if not a:
+            continue
+        if isinstance(a[0], list):  # [[t, x, y], ...]
+            ax = lerp_keys([[k[0], k[1]] for k in a], t)
+            ay = lerp_keys([[k[0], k[2]] for k in a], t)
+        else:
+            ax, ay = a
+        b["x"] = (ax * SW - x0) * s / W
+        b["y"] = (ay * SH - y0) * s / H - b.get("gap", 0.008)
+
+
 def kb_frame(src, kb, u, W, H):
     """kb = {"z": [z0, z1], "c": [[x0, y0], [x1, y1]]}（c は元映像上の中心位置 0〜1）。
     z=1 で元映像の高さいっぱいを縦長に切り出す。u は 0〜1 の進み具合。"""
@@ -374,6 +418,8 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
         br = cut.get("blur")
         if br and br.get("enabled"):
             blur_region(img, br, W, H)
+        if src.exists() and kb:
+            place_anchors(badges, kb, t / dur, t, SW, SH, W, H)
         draw_badges(img, badges, t, renderer, W, H)
         draw_captions(img, caps, t, HERE / cfg["font_caption"], W, H, cap_cache)
         pe.stdin.write(img.convert("RGB").tobytes())
