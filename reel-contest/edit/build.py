@@ -193,6 +193,8 @@ def draw_badges(canvas, badges, t, renderer, W, H):
             bob = math.sin(t * 2.4) * H * 0.003
             cx, cy = int(x * W + sx - tip[0]), int(y * H + sy + bob - tip[1])
             cy = max(cy, int(-H * 0.005))  # 画面の上にはみ出す場合は下げる（頭に少し重なる）
+            pad_x = int(img.width * 0.12)
+            cx = min(max(cx, -pad_x), W - img.width + pad_x)  # 左右にはみ出さない
         else:
             cx, cy = int(x * W + sx - img.width / 2), int(y * H + sy - img.height / 2)
         canvas.paste(img, (cx, cy), img)
