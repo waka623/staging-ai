@@ -82,15 +82,27 @@ class BadgeRenderer:
         self.style = style
         self.cache = {}
 
-    def image(self, text, size, color, tail=False):
-        key = (text, size, color, tail)
+    def image(self, text, size, color, tail=False, icon=False, label=None):
+        key = (text, size, color, tail, icon, label)
         if key in self.cache:
             return self.cache[key]
         font = ImageFont.truetype(str(self.font_path), size)
         l, t, r, b = font.getbbox(text)
         tw, th = r - l, b - t
         px, py = int(size * 0.45), int(size * 0.28)
-        w, h = tw + px * 2, th + py * 2
+        iw = int(th * 0.95) if icon else 0          # 人のアイコンの幅
+        ig = int(size * 0.2) if icon else 0         # アイコンと数字のすき間
+        lfont = ImageFont.truetype(str(self.font_path), max(10, int(size * 0.36))) if label else None
+        if label:
+            ll, lt, lr, lb = lfont.getbbox(label)
+            lw, lh = lr - ll, lb - lt
+        else:
+            lw = lh = 0
+        lgap = int(size * 0.12) if label else 0
+        w = max(tw + iw + ig, lw) + px * 2
+        h = th + lh + lgap + py * 2
+        ox = (w - px * 2 - (tw + iw + ig)) // 2      # 数字の行を中央に
+        oy = lh + lgap
         pad = int(size * 0.5)  # 光彩のぶんの余白
         tl = int(size * 0.42) if tail else 0  # しっぽの長さ
         img = Image.new("RGBA", (w + pad * 2, h + pad * 2 + tl), (0, 0, 0, 0))
@@ -118,13 +130,21 @@ class BadgeRenderer:
             d.polygon(tri, fill=bg)
         img.info["tip"] = (int(cxm), pad + h + tl)
         rgb = hex_rgb(color)
+        if label:
+            d.text((pad + (w - lw) // 2 - ll, pad + py - lt), label, font=lfont, fill=(110, 110, 110, 255))
+        if icon:
+            x0, y0 = pad + px + ox, pad + py + oy
+            r0 = th * 0.24
+            d.ellipse([x0 + iw / 2 - r0, y0 + th * 0.04, x0 + iw / 2 + r0, y0 + th * 0.04 + r0 * 2], fill=rgb + (255,))
+            d.chord([x0 + iw * 0.06, y0 + th * 0.58, x0 + iw * 0.94, y0 + th * 1.42], 180, 360, fill=rgb + (255,))
+        tx, ty = pad + px + ox + iw + ig - l, pad + py + oy - t
         if self.style.get("glow", True):
             # 光彩
             glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-            ImageDraw.Draw(glow).text((pad + px - l, pad + py - t), text, font=font, fill=rgb + (200,))
+            ImageDraw.Draw(glow).text((tx, ty), text, font=font, fill=rgb + (200,))
             glow = glow.filter(ImageFilter.GaussianBlur(size * 0.18))
             img = Image.alpha_composite(img, glow)
-        ImageDraw.Draw(img).text((pad + px - l, pad + py - t), text, font=font, fill=rgb + (255,))
+        ImageDraw.Draw(img).text((tx, ty), text, font=font, fill=rgb + (255,))
         self.cache[key] = img
         return img
 
@@ -183,7 +203,8 @@ def draw_badges(canvas, badges, t, renderer, W, H):
             sx = math.sin(t * 53.1) * sh["px"]
             sy = math.cos(t * 47.3) * sh["px"]
         tail = b.get("tail", False)
-        img = renderer.image(text, max(8, int(b.get("size", 64) * scale)), color, tail)
+        img = renderer.image(text, max(8, int(b.get("size", 64) * scale)), color, tail,
+                             b.get("icon", False), b.get("label"))
         tip = img.info.get("tip")
         if alpha < 1:
             a = img.getchannel("A").point(lambda p: int(p * alpha))
