@@ -325,7 +325,9 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
              "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout.strip().split(","))
         sp = cut.get("speed", 1.0)
-        vf = ((f"setpts=PTS/{sp}," if sp != 1.0 else "") +
+        mi = (f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,"
+              if cut.get("interp") and sp < 1.0 else "")
+        vf = ((f"setpts=PTS/{sp}," if sp != 1.0 else "") + mi +
               f"fps={fps},tpad=stop_mode=clone:stop_duration={dur}")
         lim = ["-t", str(cut["src_dur"])] if cut.get("src_dur") else []
         dec = ["ffmpeg", "-v", "error", "-ss", str(cut.get("in", 0)), *lim, "-i", str(src),

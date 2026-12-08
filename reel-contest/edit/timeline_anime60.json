@@ -94,8 +94,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 5.03,
    "src_dur": 0.87,
-   "speed": 0.29,
+   "speed": 0.5,
    "dur": 3.0,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -173,8 +174,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 5.03,
    "src_dur": 0.87,
-   "speed": 0.435,
+   "speed": 0.5,
    "dur": 2.0,
+   "interp": true,
    "kb": {
     "z": [
      1.15,
@@ -224,8 +226,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 5.96,
    "src_dur": 0.54,
-   "speed": 0.216,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -271,21 +274,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 6.5,
    "src_dur": 0.47,
-   "speed": 0.188,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
-     1.5,
-     1.8
+     1.2,
+     1.35
     ],
     "c": [
      [
-      0.6,
-      0.38
+      0.66,
+      0.4
      ],
      [
-      0.6,
-      0.33
+      0.68,
+      0.36
      ]
     ]
    },
@@ -340,8 +344,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 7.03,
    "src_dur": 0.47,
-   "speed": 0.2765,
+   "speed": 0.5,
    "dur": 1.7,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -383,6 +388,7 @@
    "src_dur": 0.91,
    "speed": 0.5056,
    "dur": 1.8,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -448,21 +454,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 7.5,
    "src_dur": 0.44,
-   "speed": 0.2933,
+   "speed": 0.5,
    "dur": 1.5,
+   "interp": true,
    "kb": {
     "z": [
-     1.8,
-     2.0
+     1.4,
+     1.5
     ],
     "c": [
      [
       0.6,
-      0.3
+      0.35
      ],
      [
       0.6,
-      0.3
+      0.35
      ]
     ]
    },
@@ -495,8 +502,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 8.0,
    "src_dur": 0.5,
-   "speed": 0.2,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -542,21 +550,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 8.5,
    "src_dur": 0.47,
-   "speed": 0.188,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
-     1.3,
-     1.4
+     1.0,
+     1.1
     ],
     "c": [
      [
-      0.8,
-      0.45
+      0.74,
+      0.5
      ],
      [
-      0.78,
-      0.4
+      0.76,
+      0.45
      ]
     ]
    },
@@ -607,8 +616,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 9.03,
    "src_dur": 0.57,
-   "speed": 0.228,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -662,6 +672,7 @@
    "src_dur": 0.94,
    "speed": 0.7833,
    "dur": 1.2,
+   "interp": true,
    "kb": {
     "z": [
      1.12,
@@ -711,21 +722,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 9.6,
    "src_dur": 0.37,
-   "speed": 0.2846,
+   "speed": 0.5,
    "dur": 1.3,
+   "interp": true,
    "kb": {
     "z": [
-     2.0,
-     2.2
+     1.25,
+     1.35
     ],
     "c": [
      [
-      0.38,
-      0.55
+      0.36,
+      0.5
      ],
      [
-      0.38,
-      0.55
+      0.36,
+      0.5
      ]
     ]
    },
@@ -764,8 +776,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 10.03,
    "src_dur": 0.57,
-   "speed": 0.2111,
+   "speed": 0.5,
    "dur": 2.7,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -817,21 +830,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 10.3,
    "src_dur": 0.4,
-   "speed": 0.1739,
+   "speed": 0.5,
    "dur": 2.3,
+   "interp": true,
    "kb": {
     "z": [
-     1.6,
-     1.9
+     1.3,
+     1.45
     ],
     "c": [
      [
-      0.3,
+      0.33,
       0.4
      ],
      [
-      0.3,
-      0.36
+      0.33,
+      0.37
      ]
     ]
    },
@@ -870,8 +884,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 11.13,
    "src_dur": 0.47,
-   "speed": 0.1567,
+   "speed": 0.5,
    "dur": 3.0,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -945,8 +960,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 11.4,
    "src_dur": 0.57,
-   "speed": 0.285,
+   "speed": 0.5,
    "dur": 2.0,
+   "interp": true,
    "kb": {
     "z": [
      1.3,
@@ -986,21 +1002,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 11.5,
    "src_dur": 0.47,
-   "speed": 0.188,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
-     1.6,
-     1.7
+     1.25,
+     1.35
     ],
     "c": [
      [
       0.5,
-      0.45
+      0.42
      ],
      [
       0.5,
-      0.45
+      0.42
      ]
     ]
    },
@@ -1038,21 +1055,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 10.6,
    "src_dur": 0.47,
-   "speed": 0.188,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
-     1.4,
-     1.5
+     1.2,
+     1.3
     ],
     "c": [
      [
-      0.3,
-      0.45
+      0.34,
+      0.42
      ],
      [
-      0.3,
-      0.45
+      0.34,
+      0.42
      ]
     ]
    },
@@ -1090,8 +1108,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 12.03,
    "src_dur": 0.47,
-   "speed": 0.188,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -1131,21 +1150,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 12.4,
    "src_dur": 0.47,
-   "speed": 0.188,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
-     1.7,
-     1.9
+     1.25,
+     1.4
     ],
     "c": [
      [
-      0.33,
-      0.42
+      0.38,
+      0.45
      ],
      [
-      0.33,
-      0.42
+      0.4,
+      0.4
      ]
     ]
    },
@@ -1162,21 +1182,22 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 12.93,
    "src_dur": 0.57,
-   "speed": 0.228,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
-     1.2
+     1.1
     ],
     "c": [
      [
-      0.5,
-      0.6
+      0.52,
+      0.55
      ],
      [
-      0.5,
-      0.6
+      0.52,
+      0.55
      ]
     ]
    },
@@ -1193,8 +1214,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 13.5,
    "src_dur": 0.64,
-   "speed": 0.256,
+   "speed": 0.5,
    "dur": 2.5,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
@@ -1269,23 +1291,24 @@
   {
    "id": "N23",
    "file": "vids_anime_v1_clean.mp4",
-   "in": 13.95,
-   "src_dur": 0.19,
-   "speed": 0.038,
+   "in": 13.8,
+   "src_dur": 0.34,
+   "speed": 0.5,
    "dur": 5.0,
+   "interp": true,
    "kb": {
     "z": [
-     1.4,
-     1.7
+     1.2,
+     1.3
     ],
     "c": [
      [
-      0.6,
-      0.32
+      0.55,
+      0.4
      ],
      [
-      0.6,
-      0.28
+      0.5,
+      0.36
      ]
     ]
    },
@@ -1312,8 +1335,9 @@
    "file": "vids_anime_v1_clean.mp4",
    "in": 14.2,
    "src_dur": 0.84,
-   "speed": 0.168,
+   "speed": 0.5,
    "dur": 5.0,
+   "interp": true,
    "kb": {
     "z": [
      1.0,
