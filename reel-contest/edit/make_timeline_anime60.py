@@ -103,11 +103,20 @@ cuts = [
     cut("N19", 12.03, 12.50, 3.5, (1.0, 1.12), (0.35, 0.55), captions=[S("あの子には、数字がない。", 3.5)],
         color_mask=MASK),
     # ボールを拾う場面は1回だけ（手元のカットは外した）
-    cut("N23", 13.60, 14.14, 6.0, (1.2, 1.3), (0.55, 0.4), (0.5, 0.36),
-        captions=[S("…楽しそうだな。", 2.8), dict(S("数字のこと、\n忘れてた。", 6.0, 3.0))],
+    cut("N23", 13.60, 13.84, 2.8, (1.2, 1.25), (0.55, 0.4), (0.53, 0.38),
+        captions=[S("…楽しそうだな。", 2.8)],
         color_mask=dict(MASK, cy=0.45, r=0.5),
-        badges=[B([[0, 9800]], anchor=[0.5, 0.02], head_h=0.2, alpha=[[0, 0.9], [0.8, 0.9], [2.8, 0]],
-                  mist={"t0": 0.8, "t1": 2.8})]),
+        badges=[B([[0, 9800]], anchor=[0.5, 0.02], head_h=0.2, alpha=[[0, 0.9], [0.6, 0.9], [2.5, 0]],
+                  mist={"t0": 0.6, "t1": 2.5})]),
+    # ハッと気づく：顔へ急に寄る＋集中線＋白フラッシュ
+    cut("N23H", 13.86, 13.92, 1.2, (1.55, 1.75), (0.53, 0.22), (0.53, 0.2),
+        captions=[dict(S("…あ。", 1.2, 0.15), size=84)],
+        color_mask=dict(MASK, cy=0.3, r=0.5),
+        fx={"flash": [[0, 0.85], [0.18, 0]],
+            "speedlines": {"t0": 0, "t1": 1.2, "cx": 0.5, "cy": 0.33, "r_in": 0.36, "alpha": [[0.7, 1], [1.2, 0.3]]}}),
+    cut("N23B", 13.92, 14.14, 2.0, (1.3, 1.35), (0.5, 0.36),
+        captions=[S("数字のこと、\n忘れてた。", 2.0)],
+        color_mask=dict(MASK, cy=0.45, r=0.5)),
     cut("N20", 12.40, 12.87, 3.5, (1.25, 1.4), (0.38, 0.45), (0.4, 0.4), color_mask=dict(MASK, r=0.45)),
     # 9 画面のこちら側へ（55-60秒）
     cut("N24", 14.20, 15.04, 7.0, (1.0, 1.2), (0.5, 0.5),
@@ -137,6 +146,7 @@ base["audio"] = [
     *[{"file": "pico.wav", "at": round(st["N06"] + 0.2 + k * 0.25, 2), "gain_db": -6} for k in range(6)],
     {"file": "pico.wav", "at": round(st["N09"] + 1.6, 2), "gain_db": -3},
     {"file": "pico.wav", "at": round(st["N24"] + 1.8, 2), "gain_db": 0},
+    {"file": "hah.wav", "at": round(st["N23H"] - 0.05, 2), "gain_db": -2},
 ]
 (HERE / "timeline_anime60.json").write_text(json.dumps(base, ensure_ascii=False, indent=1), encoding="utf-8")
 print("total", total)

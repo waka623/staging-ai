@@ -231,6 +231,36 @@ def draw_badges(canvas, badges, t, renderer, W, H):
             draw_confetti(canvas, cf, t - cf["t0"], x * W, y * H, renderer)
 
 
+def draw_fx(img, fx, t, W, H):
+    """ハッと気づく演出：集中線と白いフラッシュ"""
+    if not fx:
+        return
+    sl = fx.get("speedlines")
+    if sl and sl["t0"] <= t <= sl["t1"]:
+        a = lerp_keys(sl.get("alpha"), t, 1.0)
+        rnd = random.Random(int(t * 12))  # 1秒に12回ゆらす（アニメの集中線らしく）
+        cx, cy = sl.get("cx", 0.5) * W, sl.get("cy", 0.4) * H
+        R = math.hypot(W, H)
+        ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(ov)
+        col = tuple(sl.get("color", (20, 20, 20)))
+        for _ in range(sl.get("n", 90)):
+            ang = rnd.uniform(0, math.tau)
+            r0 = rnd.uniform(sl.get("r_in", 0.32), sl.get("r_in", 0.32) + 0.22) * min(W, H)
+            wd = rnd.uniform(0.004, 0.016)
+            ca, sa = math.cos(ang), math.sin(ang)
+            pa, pb = math.cos(ang + wd), math.sin(ang + wd)
+            pc, pd_ = math.cos(ang - wd), math.sin(ang - wd)
+            d.polygon([(cx + ca * r0, cy + sa * r0), (cx + pa * R, cy + pb * R), (cx + pc * R, cy + pd_ * R)],
+                      fill=col + (int(220 * a),))
+        img.alpha_composite(ov)
+    fl = fx.get("flash")
+    if fl:
+        a = lerp_keys(fl, t, 0.0)
+        if a > 0.01:
+            img.alpha_composite(Image.new("RGBA", (W, H), (255, 255, 255, int(255 * a))))
+
+
 def mist_effect(img, tip, p, size, t):
     """もやのようにぼやけ、上へ流れながら薄れていく"""
     m = int(size * 1.6)
@@ -472,6 +502,7 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
         if src.exists() and kb:
             place_anchors(badges, kb, t / dur, t, SW, SH, W, H)
         draw_badges(img, badges, t, renderer, W, H)
+        draw_fx(img, cut.get("fx"), t, W, H)
         draw_captions(img, caps, t, HERE / cfg["font_caption"], W, H, cap_cache)
         pe.stdin.write(img.convert("RGB").tobytes())
     pd.stdout.close()
