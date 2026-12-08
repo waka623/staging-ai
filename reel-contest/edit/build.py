@@ -336,7 +336,7 @@ def place_anchors(badges, kb, u, t, SW, SH, W, H):
         else:
             ax, ay = a
         if b.get("head_h"):  # 頭の見かけの大きさに合わせて札の大きさを決める
-            b["size"] = int(min(b.get("max_size", 110), max(46, b["head_h"] * SH * s * b.get("size_ratio", 0.42))))
+            b["size"] = int(min(b.get("max_size", 110), max(b.get("min_size", 46), b["head_h"] * SH * s * b.get("size_ratio", 0.42))))
         b["x"] = (ax * SW - x0) * s / W
         b["y"] = (ay * SH - y0) * s / H - b.get("gap", 0.008)
 
