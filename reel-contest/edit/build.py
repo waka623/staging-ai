@@ -292,6 +292,25 @@ def toonify(rgb, opt):
     return np.clip(sm * (1 - e) + sm * 0.2 * e, 0, 255).astype(np.uint8)
 
 
+
+def kb_frame(src, kb, u, W, H):
+    """kb = {"z": [z0, z1], "c": [[x0, y0], [x1, y1]]}（c は元映像上の中心位置 0〜1）。
+    z=1 で元映像の高さいっぱいを縦長に切り出す。u は 0〜1 の進み具合。"""
+    import cv2
+    SH, SW = src.shape[:2]
+    e = u * u * (3 - 2 * u) if kb.get("ease", True) else u
+    z0, z1 = kb.get("z", [1.0, 1.0])
+    (x0, y0), (x1, y1) = kb.get("c", [[0.5, 0.5], [0.5, 0.5]])
+    z = z0 + (z1 - z0) * e
+    ch = SH / z
+    cw = ch * W / H
+    cx = min(max((x0 + (x1 - x0) * e) * SW, cw / 2), SW - cw / 2)
+    cy = min(max((y0 + (y1 - y0) * e) * SH, ch / 2), SH - ch / 2)
+    s = H / ch
+    M = np.float32([[s, 0, -(cx - cw / 2) * s], [0, s, -(cy - ch / 2) * s]])
+    return cv2.warpAffine(src, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
 def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
     W, H, fps = cfg["width"], cfg["height"], cfg["fps"]
     dur = cut["dur"]
@@ -299,7 +318,19 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
     src = clips_dir / cut["file"]
     out = tmp_dir / f"{cut['id']}.mp4"
 
-    if src.exists():
+    kb = cut.get("kb")
+    if src.exists() and kb:
+        # カメラワーク（寄り・パン）付き：元の解像度で読み込み、1フレームずつ切り出して拡大する
+        SW, SH = map(int, subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+             "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout.strip().split(","))
+        sp = cut.get("speed", 1.0)
+        vf = ((f"setpts=PTS/{sp}," if sp != 1.0 else "") +
+              f"fps={fps},tpad=stop_mode=clone:stop_duration={dur}")
+        lim = ["-t", str(cut["src_dur"])] if cut.get("src_dur") else []
+        dec = ["ffmpeg", "-v", "error", "-ss", str(cut.get("in", 0)), *lim, "-i", str(src),
+               "-vf", vf, "-frames:v", str(nframes), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    elif src.exists():
         z = cut.get("zoom", 1.0)
         sp = cut.get("speed", 1.0)
         vf = ((f"setpts=PTS/{sp}," if sp != 1.0 else "") + f"fps={fps},scale={round(W*z/2)*2}:{round(H*z/2)*2}:force_original_aspect_ratio=increase,"
@@ -322,7 +353,7 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
     badges = expand_crowds(cut.get("badges", []))
     caps = cut.get("captions", [])
     mask_cache, cap_cache = {}, {}
-    fsize = W * H * 3
+    fsize = (SW * SH * 3) if (src.exists() and kb) else W * H * 3
     last = None
     for i in range(nframes):
         buf = pd.stdout.read(fsize)
@@ -330,7 +361,10 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
             buf = last if last is not None else bytes(fsize)
         last = buf
         t = i / fps
-        frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+        if src.exists() and kb:
+            frame = kb_frame(np.frombuffer(buf, np.uint8).reshape(SH, SW, 3), kb, t / dur, W, H)
+        else:
+            frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
         if cfg.get("toon"):
             frame = toonify(np.ascontiguousarray(frame), cfg["toon"])
         frame = grade(frame, gstart + t, cut, cfg["color"], mask_cache)
