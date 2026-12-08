@@ -301,7 +301,8 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
 
     if src.exists():
         z = cut.get("zoom", 1.0)
-        vf = (f"fps={fps},scale={round(W*z/2)*2}:{round(H*z/2)*2}:force_original_aspect_ratio=increase,"
+        sp = cut.get("speed", 1.0)
+        vf = ((f"setpts=PTS/{sp}," if sp != 1.0 else "") + f"fps={fps},scale={round(W*z/2)*2}:{round(H*z/2)*2}:force_original_aspect_ratio=increase,"
               f"crop={W}:{H}:(iw-{W})*{cut.get('crop_x', 0.5)}:(ih-{H})*{cut.get('crop_y', 0.5)},"
               f"tpad=stop_mode=clone:stop_duration={dur}")
         lim = ["-t", str(cut["src_dur"])] if cut.get("src_dur") else []
