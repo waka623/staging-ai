@@ -219,6 +219,9 @@ def draw_captions(canvas, caps, t, font_path, W, H, cache):
             font = ImageFont.truetype(str(font_path), c.get("size", 72))
             tmp = Image.new("RGBA", (W, H // 2), (0, 0, 0, 0))
             d = ImageDraw.Draw(tmp)
+            if c.get("band_rgba"):
+                bh = int(c.get("band_h", 0.08) * H)
+                d.rectangle([0, H // 4 - bh // 2, W, H // 4 + bh // 2], fill=tuple(c["band_rgba"]))
             d.multiline_text((W // 2, H // 4), c["text"], font=font, fill=(255, 255, 255, 255),
                              anchor="mm", align="center", spacing=int(c.get("size", 72) * 0.35),
                              stroke_width=max(3, c.get("size", 72) // 14), stroke_fill=(0, 0, 0, 230))
@@ -273,10 +276,12 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
     out = tmp_dir / f"{cut['id']}.mp4"
 
     if src.exists():
-        vf = (f"fps={fps},scale={W}:{H}:force_original_aspect_ratio=increase,"
-              f"crop={W}:{H}:(iw-{W})/2:(ih-{H})*{cut.get('crop_y', 0.5)},"
+        z = cut.get("zoom", 1.0)
+        vf = (f"fps={fps},scale={round(W*z/2)*2}:{round(H*z/2)*2}:force_original_aspect_ratio=increase,"
+              f"crop={W}:{H}:(iw-{W})*{cut.get('crop_x', 0.5)}:(ih-{H})*{cut.get('crop_y', 0.5)},"
               f"tpad=stop_mode=clone:stop_duration={dur}")
-        dec = ["ffmpeg", "-v", "error", "-ss", str(cut.get("in", 0)), "-i", str(src),
+        lim = ["-t", str(cut["src_dur"])] if cut.get("src_dur") else []
+        dec = ["ffmpeg", "-v", "error", "-ss", str(cut.get("in", 0)), *lim, "-i", str(src),
                "-vf", vf, "-frames:v", str(nframes), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     else:
         print(f"  ! {src} が無いため、{cut['id']} は黒い画面で仮作成します")
