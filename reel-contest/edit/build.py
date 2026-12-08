@@ -268,6 +268,30 @@ def blur_region(img, br, W, H):
 
 
 # ---------------------------------------------------------------- カットの書き出し
+
+def toonify(rgb, opt):
+    """実写フレームをアニメ（セル画）風にする：平滑化＋明るさの段階化＋輪郭線。"""
+    import cv2
+    h, w = rgb.shape[:2]
+    sm = cv2.resize(rgb, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+    for _ in range(opt.get("smooth", 4)):
+        sm = cv2.bilateralFilter(sm, 9, 45, 7)
+    sm = cv2.resize(sm, (w, h), interpolation=cv2.INTER_LINEAR)
+    hsv = cv2.cvtColor(sm, cv2.COLOR_RGB2HSV).astype(np.float32)
+    L = opt.get("levels", 5)
+    q = hsv[..., 2] / 255.0 * L
+    f = np.clip((q - np.floor(q) - 0.35) / 0.3, 0, 1)
+    f = f * f * (3 - 2 * f)
+    hsv[..., 2] = np.clip((np.floor(q) + f) / L * 255 * 1.05 + 8, 0, 255)
+    hsv[..., 1] = np.clip(hsv[..., 1] * opt.get("sat", 1.25), 0, 255)
+    sm = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB).astype(np.float32)
+    g = cv2.medianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), 9)
+    e = 255 - cv2.adaptiveThreshold(g, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY,
+                                    opt.get("edge_block", 15), opt.get("edge_c", 6))
+    e = cv2.GaussianBlur(e, (3, 3), 0).astype(np.float32)[..., None] / 255 * opt.get("edge", 0.7)
+    return np.clip(sm * (1 - e) + sm * 0.2 * e, 0, 255).astype(np.uint8)
+
+
 def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
     W, H, fps = cfg["width"], cfg["height"], cfg["fps"]
     dur = cut["dur"]
@@ -306,6 +330,8 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
         last = buf
         t = i / fps
         frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+        if cfg.get("toon"):
+            frame = toonify(np.ascontiguousarray(frame), cfg["toon"])
         frame = grade(frame, gstart + t, cut, cfg["color"], mask_cache)
         img = Image.fromarray(frame).convert("RGBA")
         br = cut.get("blur")
