@@ -131,6 +131,16 @@ for x in cuts:
     g += x["dur"]
 total = round(g, 2)
 
+# 表情・しぐさのカットは止め絵にせず、行って戻ってで動かし続ける（歩く・転がるなど向きのある動きは除く）
+PINGPONG = {"N03", "N04", "N05", "N07", "N08", "N09", "N10", "N11", "N12", "N13", "N14", "N18", "N23B", "N24"}
+# 場面転換：基本はやわらかく溶け合わせる。畳みかける場面は短く、白フラッシュのカットはそのまま切る
+TRANS = {"F01": 0.15, "F02": 0.15, "F03": 0.15, "N17": 0.2, "N23H": 0.0, "N23B": 0.25, "N24": 0.8}
+for x in cuts:
+    if x["id"] in PINGPONG:
+        x["loop"] = "pingpong"
+    if x["id"] in TRANS:
+        x["trans"] = TRANS[x["id"]]
+base["xfade"] = 0.4
 base["cuts"] = cuts
 base["color"] = {
     "saturation": [[0, 1.15], [20, 1.15], [33, 0.1], [40, 0.0], [60, 0.0]],

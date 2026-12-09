@@ -436,10 +436,11 @@ def kb_frame(src, kb, u, W, H):
     return cv2.warpAffine(src, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
+def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer, tail=0.0):
+    """tail: 次のカットと重ねて溶け合わせるため、カットの後ろに余分に作る秒数"""
     W, H, fps = cfg["width"], cfg["height"], cfg["fps"]
     dur = cut["dur"]
-    nframes = int(round(dur * fps))
+    nframes = int(round((dur + tail) * fps))
     src = clips_dir / cut["file"]
     out = tmp_dir / f"{cut['id']}.mp4"
 
@@ -452,8 +453,15 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
         sp = cut.get("speed", 1.0)
         mi = (f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,"
               if cut.get("interp") and sp < 1.0 else "")
-        vf = ((f"setpts=PTS/{sp}," if sp != 1.0 else "") + mi +
-              f"fps={fps},tpad=stop_mode=clone:stop_duration={dur}")
+        pre = ""
+        if cut.get("loop") == "pingpong":
+            # 止め絵にせず、行って戻ってをくり返して表情やしぐさを動かし続ける
+            n = max(2, int(round(cut["src_dur"] * fps)))
+            k = int(math.ceil((dur + tail) * sp * fps / (2 * n))) + 1
+            pre = (f"fps={fps},split[pa][pb];[pb]reverse[pr];[pa][pr]concat=n=2:v=1:a=0,"
+                   f"loop=loop={k}:size={2 * n}:start=0,setpts=N/({fps}*TB),")
+        vf = (pre + (f"setpts=PTS/{sp}," if sp != 1.0 else "") + mi +
+              f"fps={fps},tpad=stop_mode=clone:stop_duration={dur + tail}")
         lim = ["-t", str(cut["src_dur"])] if cut.get("src_dur") else []
         dec = ["ffmpeg", "-v", "error", "-ss", str(cut.get("in", 0)), *lim, "-i", str(src),
                "-vf", vf, "-frames:v", str(nframes), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
@@ -489,7 +497,7 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
         last = buf
         t = i / fps
         if src.exists() and kb:
-            frame = kb_frame(np.frombuffer(buf, np.uint8).reshape(SH, SW, 3), kb, t / dur, W, H)
+            frame = kb_frame(np.frombuffer(buf, np.uint8).reshape(SH, SW, 3), kb, min(t / dur, 1.0), W, H)
         else:
             frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
         if cfg.get("toon"):
@@ -500,7 +508,7 @@ def render_cut(cut, gstart, cfg, clips_dir, tmp_dir, renderer):
         if br and br.get("enabled"):
             blur_region(img, br, W, H)
         if src.exists() and kb:
-            place_anchors(badges, kb, t / dur, t, SW, SH, W, H)
+            place_anchors(badges, kb, min(t / dur, 1.0), t, SW, SH, W, H)
         draw_badges(img, badges, t, renderer, W, H)
         draw_fx(img, cut.get("fx"), t, W, H)
         draw_captions(img, caps, t, HERE / cfg["font_caption"], W, H, cap_cache)
@@ -574,19 +582,42 @@ def main():
         raise SystemExit(f"合計 {total} 秒が上限 {limit} 秒を超えています")
     print(f"合計 {total} 秒 / {len(cfg['cuts'])} カット")
 
+    cuts = cfg["cuts"]
+    dxf = cfg.get("xfade", 0.0)
+    # 各カットの入り方：次のカットの "trans"（秒）だけ前のカットを長めに作って重ねる
+    trans = [0.0] + [float(c.get("trans", dxf)) for c in cuts[1:]]
     parts, g = [], 0.0
-    for cut in cfg["cuts"]:
+    for i, cut in enumerate(cuts):
+        tail = trans[i + 1] if i + 1 < len(cuts) else 0.0
         p = tmp_dir / f"{cut['id']}.mp4"
         if a.only is None or cut["id"] in a.only or not p.exists():
             print(f"- {cut['id']} ({g:.1f}〜{g + cut['dur']:.1f}秒) を作成中")
-            p = render_cut(cut, g, cfg, clips_dir, tmp_dir, renderer)
+            p = render_cut(cut, g, cfg, clips_dir, tmp_dir, renderer, tail)
         parts.append(p)
         g += cut["dur"]
 
-    lst = tmp_dir / "concat.txt"
-    lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts), encoding="utf-8")
     video = tmp_dir / "video.mp4"
-    run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(video)])
+    if any(trans):
+        # なめらかな場面転換：前のカットの余分な尾と次のカットの頭を溶け合わせる
+        inputs, fc, prev, g = [], [], "[0:v]", 0.0
+        for i, p in enumerate(parts):
+            inputs += ["-i", str(p)]
+        for i in range(1, len(parts)):
+            g += cuts[i - 1]["dur"]
+            d = trans[i]
+            out = f"[x{i}]"
+            if d > 0:
+                kind = cuts[i].get("trans_type", "fade")
+                fc.append(f"{prev}[{i}:v]xfade=transition={kind}:duration={d}:offset={round(g, 3)}{out}")
+            else:
+                fc.append(f"{prev}trim=duration={round(g, 3)}[t{i}];[t{i}][{i}:v]concat=n=2:v=1:a=0{out}")
+            prev = out
+        run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", prev,
+             "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", str(video)])
+    else:
+        lst = tmp_dir / "concat.txt"
+        lst.write_text("".join(f"file '{p.resolve()}'\n" for p in parts), encoding="utf-8")
+        run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(video)])
 
     print("- 音を作成中")
     audio = tmp_dir / "audio.wav"
