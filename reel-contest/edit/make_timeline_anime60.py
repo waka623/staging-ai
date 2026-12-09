@@ -157,6 +157,8 @@ base["audio"] = [
     {"file": "pico.wav", "at": round(st["N09"] + 1.6, 2), "gain_db": -3},
     {"file": "pico.wav", "at": round(st["N24"] + 1.8, 2), "gain_db": 0},
     {"file": "hah.wav", "at": round(st["N23H"] - 0.05, 2), "gain_db": -2},
-]
+]# BGM は使わない（効果音だけ残す）
+base["audio"] = [a for a in base["audio"] if a["file"] != "bgm60.wav"]
+
 (HERE / "timeline_anime60.json").write_text(json.dumps(base, ensure_ascii=False, indent=1), encoding="utf-8")
 print("total", total)

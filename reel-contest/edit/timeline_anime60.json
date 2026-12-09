@@ -2165,32 +2165,6 @@
  ],
  "audio": [
   {
-   "file": "bgm60.wav",
-   "at": 0,
-   "in": 0,
-   "dur": 35,
-   "gain_db": -4,
-   "fade_in": 0.2
-  },
-  {
-   "file": "bgm60.wav",
-   "at": 35,
-   "in": 35,
-   "dur": 5,
-   "gain_db": -4,
-   "fade_out": 0.4,
-   "af": "acrusher=bits=6:samples=4:mix=0.7,vibrato=f=5:d=0.7"
-  },
-  {
-   "file": "bgm60.wav",
-   "at": 40.3,
-   "in": 40.3,
-   "dur": 12.5,
-   "gain_db": -6,
-   "fade_in": 1.0,
-   "fade_out": 1.5
-  },
-  {
    "file": "pico.wav",
    "at": 0.45,
    "gain_db": -3
