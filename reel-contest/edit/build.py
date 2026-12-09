@@ -586,6 +586,9 @@ def main():
     dxf = cfg.get("xfade", 0.0)
     # 各カットの入り方：次のカットの "trans"（秒）だけ前のカットを長めに作って重ねる
     trans = [0.0] + [float(c.get("trans", dxf)) for c in cuts[1:]]
+    if any(trans):
+        # 切り替えのないカットも 1 フレームだけ重ねて、同じつなぎ方（xfade）でそろえる
+        trans = [0.0] + [round(max(d, 1.0 / cfg["fps"]), 4) for d in trans[1:]]
     parts, g = [], 0.0
     for i, cut in enumerate(cuts):
         tail = trans[i + 1] if i + 1 < len(cuts) else 0.0
@@ -606,11 +609,8 @@ def main():
             g += cuts[i - 1]["dur"]
             d = trans[i]
             out = f"[x{i}]"
-            if d > 0:
-                kind = cuts[i].get("trans_type", "fade")
-                fc.append(f"{prev}[{i}:v]xfade=transition={kind}:duration={d}:offset={round(g, 3)}{out}")
-            else:
-                fc.append(f"{prev}trim=duration={round(g, 3)}[t{i}];[t{i}][{i}:v]concat=n=2:v=1:a=0{out}")
+            kind = cuts[i].get("trans_type", "fade")
+            fc.append(f"{prev}[{i}:v]xfade=transition={kind}:duration={d}:offset={round(g, 3)}{out}")
             prev = out
         run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", prev,
              "-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", str(video)])
