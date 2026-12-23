@@ -11,6 +11,7 @@ cp template.example.txt template.txt    # 文面を記入（飲食・美容・�
 
 # 1. リストを作る（どちらか、または両方）
 python3 outreach.py harvest "https://業界団体の会員一覧ページ"   # → urls.txt に各社URLを追記
+python3 outreach.py harvest "https://example.or.jp/hotels/" --follow "^/hotels/[^/]+/?$"  # 一覧→各社の詳細ページ→自社サイト の場合
 python3 outreach.py import my_list.csv                         # 手持ちCSV (name,url,email)
 
 # 2. 各社サイトからメールアドレスを収集

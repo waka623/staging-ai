@@ -300,22 +300,57 @@ class _Excluder:
 EXCLUDE_HOSTS = _Excluder()
 
 
+def _external_sites(page_url: str, body: str) -> dict[str, str]:
+    """ページ内の外部サイト（登録ドメインが違い、除外対象でないもの）: host -> サイトのトップURL"""
+    found: dict[str, str] = {}
+    lh = host_of(page_url)
+    for href, _ in parse(body).links:
+        full = urllib.parse.urljoin(page_url, href)
+        if not full.startswith("http"):
+            continue
+        h = host_of(full)
+        if h and base_domain(h) != base_domain(lh) and not EXCLUDE_HOSTS.search(h):
+            found.setdefault(h, site_root(full))
+    return found
+
+
 def cmd_harvest(a):
     out_hosts: dict[str, str] = {}
+    follow = re.compile(a.follow) if a.follow else None
     for listing in read_lines(a.listing_file) if os.path.exists(a.listing_file) else [a.listing_file]:
         body = fetch(listing)
         if not body:
             print(f"取得失敗: {listing}", file=sys.stderr)
             continue
-        lh = host_of(listing)
+        if not follow:
+            for h, root in _external_sites(listing, body).items():
+                out_hosts.setdefault(h, root)
+            time.sleep(a.delay)
+            continue
+
+        # --follow: 一覧ページ内の各社詳細ページ（同じサイト内でパターンに合うURL）を1段だけ開く
+        details = []
         for href, _ in parse(body).links:
-            full = urllib.parse.urljoin(listing, href)
-            if not full.startswith("http"):
-                continue
-            h = host_of(full)
-            if h and base_domain(h) != base_domain(lh) and not EXCLUDE_HOSTS.search(h):
-                out_hosts.setdefault(h, site_root(full))
-        time.sleep(a.delay)
+            full = urllib.parse.urljoin(listing, href).split("#")[0]
+            if host_of(full) == host_of(listing) and follow.search(urllib.parse.urlparse(full).path) and full not in details:
+                details.append(full)
+        print(f"{listing}: 詳細ページ {len(details)} 件を確認します")
+        page_sites = []
+        for i, d in enumerate(details, 1):
+            time.sleep(a.delay)
+            b = fetch(d)
+            if b:
+                page_sites.append(_external_sites(d, b))
+            print(f"  [{i}/{len(details)}] {d}")
+        # 全ページ共通のヘッダー・フッターのリンク（半数以上のページに出るもの）は各社サイトではないので除く
+        from collections import Counter
+
+        freq = Counter(h for ps in page_sites for h in ps)
+        common = {h for h, c in freq.items() if len(page_sites) >= 4 and c > len(page_sites) / 2}
+        for ps in page_sites:
+            for h, root in ps.items():
+                if h not in common:
+                    out_hosts.setdefault(h, root)
     with open(a.out, "a", encoding="utf-8") as f:
         for root in out_hosts.values():
             f.write(root + "\n")
@@ -986,6 +1021,7 @@ def main():
     p.add_argument("listing_file", help="一覧ページのURL、またはURLを1行ずつ書いたファイル")
     p.add_argument("--out", default="urls.txt")
     p.add_argument("--delay", type=float, default=2.0)
+    p.add_argument("--follow", help="一覧から各社の詳細ページを開く場合の、詳細ページURLのパターン（例: /hotels/.+）")
     p.set_defaults(func=cmd_harvest)
 
     p = sub.add_parser("collect", help="各社サイトから公開メールアドレスを収集")
