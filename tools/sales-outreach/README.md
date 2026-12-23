@@ -25,7 +25,8 @@ python3 outreach.py send                          # ドライラン（何も送�
 python3 outreach.py send --test-to 自分@example.com  # 自分宛てに最大3通だけ実送信
 python3 outreach.py send --live
 
-# 進捗をブラウザで見る（ダッシュボード）
+# 進捗をブラウザで見る（ダッシュボード）。初回はログインユーザーを作成
+python3 outreach.py user add yamada
 python3 outreach.py dashboard
 
 # 配信停止の申し出があったら
@@ -44,7 +45,23 @@ python3 outreach.py status
 - 直近30日の日別送信数
 - 送信先リスト（検索・ステータス絞り込み）。返信が来た会社は「返信あり」「商談化」、断られた会社は「配信停止」に画面から変更できます
 
-30秒ごとに自動更新されます。目標社数は `config.json` の `goal`（省略時1000）で変えられます。
+30秒ごとに自動更新されます。
+
+### ログイン
+
+ダッシュボードはログインが必要です。ユーザーはコマンドで管理します（パスワードはハッシュ化してDBに保存）。
+
+```bash
+python3 outreach.py user add 名前       # 追加（パスワードを2回入力、8文字以上）
+python3 outreach.py user passwd 名前    # パスワード変更
+python3 outreach.py user remove 名前    # 削除
+python3 outreach.py user list           # 一覧
+```
+
+- ログインは12時間操作がないと切れます。サーバーを再起動すると全員ログアウトされます
+- 同じ端末から5回続けて失敗すると5分間ログインできません
+- 社内の他のPCから見る場合は `dashboard --host 0.0.0.0` で起動し、`http://起動したPCのIPアドレス:8765/` を開きます。通信は暗号化されないので、社外に公開しないでください
+目標社数は `config.json` の `goal`（省略時1000）で変えられます。
 
 ## 送信手段
 

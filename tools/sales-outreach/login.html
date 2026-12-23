@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ログイン｜営業メール ダッシュボード</title>
+<style>
+:root { color-scheme: light; --bg: #f6f6f4; --surface: #ffffff; --border: #e4e4e0; --text: #191919; --muted: #666666; --accent: #257de0; --critical: #dc3c3d; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --bg: #111111; --surface: #191919; --border: #2e2e2e; --text: #efefef; --muted: #9c9c9c; --accent: #338ced; } }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
+form { width: min(360px, 92vw); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 28px; display: grid; gap: 14px; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+input { font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+button { font: inherit; font-size: 15px; padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; margin-top: 4px; }
+.msg { font-size: 13px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border); }
+.msg.err { color: var(--critical); border-color: var(--critical); }
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>営業メール ダッシュボード</h1>
+  <div id="msg" hidden></div>
+  <label>ユーザー名<input name="user" autocomplete="username" required autofocus></label>
+  <label>パスワード<input name="password" type="password" autocomplete="current-password" required></label>
+  <button type="submit">ログイン</button>
+</form>
+<script>
+const e = new URLSearchParams(location.search).get("e");
+const m = { "1": ["err", "⚠ ユーザー名またはパスワードが違います"], locked: ["err", "⚠ 失敗が続いたため5分間ログインできません"],
+            out: ["", "ログアウトしました"], expired: ["", "ログインの有効期限が切れました。もう一度ログインしてください"] }[e];
+if (m) { const el = document.getElementById("msg"); el.className = "msg " + m[0]; el.textContent = m[1]; el.hidden = false; }
+</script>
+</body>
+</html>

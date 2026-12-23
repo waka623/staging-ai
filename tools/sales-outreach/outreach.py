@@ -76,6 +76,11 @@ def db_connect(path: str) -> sqlite3.Connection:
           email TEXT PRIMARY KEY,
           added_at TEXT
         );
+        CREATE TABLE IF NOT EXISTS users (
+          name TEXT PRIMARY KEY,
+          pw_hash TEXT NOT NULL,
+          created_at TEXT
+        );
         """
     )
     cols = {r[1] for r in con.execute("PRAGMA table_info(companies)")}
@@ -488,6 +493,59 @@ def cmd_send(a):
             time.sleep(random.uniform(lo, hi))
 
 
+# ---------------------------------------------------------------- users / auth
+def hash_password(pw: str) -> str:
+    import hashlib
+    import secrets
+
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    return f"scrypt${salt.hex()}${dk.hex()}"
+
+
+def verify_password(pw: str, stored: str) -> bool:
+    import hashlib
+    import hmac
+
+    try:
+        _, salt, dk = stored.split("$")
+        got = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1, dklen=32)
+        return hmac.compare_digest(got.hex(), dk)
+    except Exception:
+        return False
+
+
+def cmd_user(a):
+    import getpass
+
+    con = db_connect(a.db)
+    if a.action == "list":
+        rows = con.execute("SELECT name, created_at FROM users ORDER BY name").fetchall()
+        print("\n".join(f"{r['name']}  （作成 {r['created_at']}）" for r in rows) or "ユーザーはまだいません")
+        return
+    if not a.name:
+        sys.exit("ユーザー名を指定してください（例: user add yamada）")
+    if a.action == "remove":
+        n = con.execute("DELETE FROM users WHERE name=?", (a.name,)).rowcount
+        con.commit()
+        print(f"{a.name} を削除しました" if n else f"{a.name} は存在しません")
+        return
+    # add / passwd
+    exists = con.execute("SELECT 1 FROM users WHERE name=?", (a.name,)).fetchone()
+    if a.action == "add" and exists:
+        sys.exit(f"{a.name} は既に存在します（パスワード変更は user passwd {a.name}）")
+    if a.action == "passwd" and not exists:
+        sys.exit(f"{a.name} は存在しません")
+    pw = getpass.getpass("パスワード（8文字以上）: ")
+    if len(pw) < 8:
+        sys.exit("パスワードは8文字以上にしてください")
+    if getpass.getpass("もう一度: ") != pw:
+        sys.exit("パスワードが一致しません")
+    con.execute("INSERT OR REPLACE INTO users VALUES(?,?,?)", (a.name, hash_password(pw), now()))
+    con.commit()
+    print(f"{a.name} を{'登録' if a.action == 'add' else '更新'}しました")
+
+
 # ---------------------------------------------------------------- dashboard
 # ダッシュボードから手動で付けられるステータス（返信・商談の記録など）
 MANUAL_STATUSES = {"ready", "replied", "meeting", "unsubscribed", "excluded"}
@@ -521,7 +579,15 @@ def dashboard_data(con) -> dict:
 
 
 def cmd_dashboard(a):
+    import secrets
+    import threading
+    from http.cookies import SimpleCookie
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    con = db_connect(a.db)
+    if not con.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+        sys.exit("ログインユーザーがいません。先に作成してください:  python3 outreach.py user add あなたの名前")
+    con.close()
 
     cfg = {}
     if os.path.exists(a.config):
@@ -531,35 +597,102 @@ def cmd_dashboard(a):
     daily_limit = int(cfg.get("daily_limit", 50))
     with open(os.path.join(HERE, "dashboard.html"), encoding="utf-8") as f:
         page = f.read().encode()
+    with open(os.path.join(HERE, "login.html"), encoding="utf-8") as f:
+        login_page = f.read().encode()
+
+    SESSION_TTL = 12 * 3600
+    sessions: dict[str, tuple[str, float]] = {}  # token -> (user, expires)
+    failures: dict[str, list[float]] = {}  # ip -> 失敗時刻
+    lock = threading.Lock()
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
-        def _send(self, code, body: bytes, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body: bytes, ctype="application/json; charset=utf-8", headers=None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
+        def _redirect(self, to, headers=None):
+            self._send(303, b"", "text/plain", {"Location": to, **(headers or {})})
+
+        def _user(self) -> str | None:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+            tok = c["sid"].value if "sid" in c else None
+            with lock:
+                s_ = sessions.get(tok) if tok else None
+                if not s_ or s_[1] < time.time():
+                    sessions.pop(tok, None)
+                    return None
+                sessions[tok] = (s_[0], time.time() + SESSION_TTL)
+                return s_[0]
+
+        def _body(self) -> bytes:
+            return self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 100_000))
+
         def do_GET(self):
-            if self.path == "/":
-                return self._send(200, page, "text/html; charset=utf-8")
-            if self.path == "/api/data":
+            path = self.path.split("?")[0]
+            if path == "/login":
+                return self._send(200, login_page, "text/html; charset=utf-8")
+            user = self._user()
+            if path == "/":
+                return self._send(200, page, "text/html; charset=utf-8") if user else self._redirect("/login")
+            if path == "/api/data":
+                if not user:
+                    return self._send(401, b'{"error":"login required"}')
                 con = db_connect(a.db)
                 d = dashboard_data(con)
                 con.close()
-                d.update(goal=goal, daily_limit=daily_limit)
+                d.update(goal=goal, daily_limit=daily_limit, user=user)
                 return self._send(200, json.dumps(d, ensure_ascii=False).encode())
             self._send(404, b"{}")
 
         def do_POST(self):
+            path = self.path.split("?")[0]
+            ip = self.client_address[0]
+            if path == "/login":
+                with lock:
+                    recent = [t for t in failures.get(ip, []) if t > time.time() - 300]
+                    failures[ip] = recent
+                if len(recent) >= 5:
+                    return self._redirect("/login?e=locked")
+                form = urllib.parse.parse_qs(self._body().decode(errors="replace"))
+                name = (form.get("user") or [""])[0].strip()
+                pw = (form.get("password") or [""])[0]
+                con = db_connect(a.db)
+                row = con.execute("SELECT pw_hash FROM users WHERE name=?", (name,)).fetchone()
+                con.close()
+                ok = verify_password(pw, row["pw_hash"] if row else hash_password("dummy-to-equalize-timing"))
+                if not (row and ok):
+                    with lock:
+                        failures.setdefault(ip, []).append(time.time())
+                    return self._redirect("/login?e=1")
+                tok = secrets.token_urlsafe(32)
+                with lock:
+                    failures.pop(ip, None)
+                    sessions[tok] = (name, time.time() + SESSION_TTL)
+                return self._redirect("/", {"Set-Cookie": f"sid={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}"})
+            if path == "/logout":
+                c = SimpleCookie(self.headers.get("Cookie", ""))
+                if "sid" in c:
+                    with lock:
+                        sessions.pop(c["sid"].value, None)
+                return self._redirect("/login?e=out", {"Set-Cookie": "sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
+
             # 独自ヘッダー必須 = 他サイトからのブラウザ経由の書き換えを防ぐ
-            if self.path != "/api/status" or self.headers.get("X-Outreach") != "1":
+            if path != "/api/status" or self.headers.get("X-Outreach") != "1":
                 return self._send(403, b'{"error":"forbidden"}')
+            if not self._user():
+                return self._send(401, b'{"error":"login required"}')
             try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                body = json.loads(self._body() or b"{}")
                 cid, status = int(body["id"]), body["status"]
             except Exception:
                 return self._send(400, b'{"error":"bad request"}')
@@ -578,9 +711,11 @@ def cmd_dashboard(a):
             con.close()
             self._send(200, b'{"ok":true}')
 
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
+    srv = ThreadingHTTPServer((a.host, a.port), H)
     url = f"http://127.0.0.1:{a.port}/"
     print(f"ダッシュボード: {url}  （終了は Ctrl+C）")
+    if a.host not in ("127.0.0.1", "localhost"):
+        print(f"注意: {a.host} で待ち受けています。同じネットワークの他の端末からも開けます（通信は暗号化されません）。")
     if not a.no_browser:
         import webbrowser
 
@@ -638,9 +773,15 @@ def main():
 
     p = sub.add_parser("dashboard", help="ブラウザで見える化ダッシュボードを開く")
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--host", default="127.0.0.1", help="社内の他PCから見る場合は 0.0.0.0")
     p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=cmd_dashboard)
+
+    p = sub.add_parser("user", help="ダッシュボードのログインユーザー管理")
+    p.add_argument("action", choices=["add", "passwd", "remove", "list"])
+    p.add_argument("name", nargs="?")
+    p.set_defaults(func=cmd_user)
 
     a = ap.parse_args()
     a.func(a)

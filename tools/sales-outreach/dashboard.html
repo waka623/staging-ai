@@ -79,7 +79,8 @@ details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary)
 <div class="wrap">
   <header>
     <h1>営業メール ダッシュボード</h1>
-    <div class="muted"><span id="updated">読み込み中…</span>　<button id="reload">更新</button></div>
+    <div class="muted"><span id="updated">読み込み中…</span>　<span id="who"></span>　<button id="reload">更新</button>
+      <form method="post" action="/logout" style="display:inline"><button type="submit">ログアウト</button></form></div>
   </header>
 
   <section class="kpis" id="kpis"></section>
@@ -231,13 +232,16 @@ function renderList() {
     if (s.value === "unsubscribed" && !confirm("配信停止にすると今後このアドレスには送信されません。よろしいですか？")) { s.value = ""; return; }
     const res = await fetch("/api/status", { method: "POST", headers: { "Content-Type": "application/json", "X-Outreach": "1" },
       body: JSON.stringify({ id: +s.dataset.id, status: s.value }) });
+    if (res.status === 401) { location.href = "/login?e=expired"; return; }
     if (!res.ok) alert("更新に失敗しました"); await load();
   }));
 }
 
 async function load() {
   const res = await fetch("/api/data", { cache: "no-store" });
+  if (res.status === 401) { location.href = "/login?e=expired"; return; }
   DATA = await res.json();
+  $("who").textContent = `${DATA.user} さん`;
   $("updated").textContent = `最終更新 ${DATA.generated_at.replace("T", " ")}`;
   const sel = $("fstatus"), cur = sel.value;
   sel.innerHTML = `<option value="">すべてのステータス</option>` + Object.keys(DATA.by_status).map((s) => `<option value="${s}">${(STATUS[s] || { label: s }).label}</option>`).join("");
