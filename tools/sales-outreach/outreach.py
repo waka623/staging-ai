@@ -545,10 +545,13 @@ def cmd_user(a):
         sys.exit(f"{a.name} は既に存在します（パスワード変更は user passwd {a.name}）")
     if a.action == "passwd" and not exists:
         sys.exit(f"{a.name} は存在しません")
-    pw = getpass.getpass("パスワード（8文字以上）: ")
+    ask = input if a.show else getpass.getpass
+    if a.show:
+        print("※入力した文字は画面に表示されます")
+    pw = ask("パスワード（8文字以上）: ").strip() if a.show else ask("パスワード（8文字以上・入力しても画面には表示されません）: ")
     if len(pw) < 8:
         sys.exit("パスワードは8文字以上にしてください")
-    if getpass.getpass("もう一度: ") != pw:
+    if (ask("もう一度: ").strip() if a.show else ask("もう一度: ")) != pw:
         sys.exit("パスワードが一致しません")
     con.execute("INSERT OR REPLACE INTO users VALUES(?,?,?)", (a.name, hash_password(pw), now()))
     con.commit()
@@ -790,6 +793,7 @@ def main():
     p = sub.add_parser("user", help="ダッシュボードのログインユーザー管理")
     p.add_argument("action", choices=["add", "passwd", "remove", "list"])
     p.add_argument("name", nargs="?")
+    p.add_argument("--show", action="store_true", help="パスワードを表示しながら入力する（貼り付けできない場合に）")
     p.set_defaults(func=cmd_user)
 
     a = ap.parse_args()
