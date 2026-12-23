@@ -264,7 +264,8 @@ def crawl_site(url: str, max_pages: int, delay: float) -> dict:
 # ---------------------------------------------------------------- commands
 def read_lines(path: str) -> list[str]:
     with open(path, encoding="utf-8") as f:
-        return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+        # 「#」以降はコメントとして無視（行頭でも行の途中でも）
+        return [l.split(" #")[0].split("\t#")[0].strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
 
 
 # 一覧ページから集めるときに除外する（SNS・予約サイト・口コミサイト・地図・行政など、営業先の自社サイトではないもの）
