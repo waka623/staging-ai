@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""営業メール一括配信ツール（Python 標準ライブラリのみ）
+
+コマンド:
+  harvest   一覧ページ（業界団体の会員一覧など）から各社サイトURLを抜き出す
+  collect   各社サイトを巡回し、公開されている連絡先メールアドレスを収集する
+  import    手持ちCSV（name,url,email）を取り込む
+  export    収集結果をCSVに書き出す（確認・手修正用）
+  preview   送信される文面を確認する
+  send      メールを送信する（--live を付けない限り送信しない）
+  unsub     配信停止アドレスを登録する
+  status    進捗を表示する
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import html
+import json
+import os
+import random
+import re
+import smtplib
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import urllib.robotparser
+from collections import defaultdict
+from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
+from html.parser import HTMLParser
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_DB = os.path.join(HERE, "outreach.db")
+DEFAULT_CONFIG = os.path.join(HERE, "config.json")
+USER_AGENT = "Mozilla/5.0 (compatible; outreach-collector/1.0)"
+
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+# 「広告・営業メールお断り」等の受信拒否表示（特定電子メール法上、表示があれば送れない）
+REFUSAL_RE = re.compile(
+    r"(営業|広告|宣伝|セールス|勧誘|売り込み|DM)[^。\n]{0,40}"
+    r"(お断り|ご遠慮|禁止|拒否|控えて|送らないで|受け付けて?(おり)?ません)"
+)
+PAGE_HINTS = re.compile(
+    r"contact|inquiry|toiawase|otoiawase|company|about|corporate|profile|gaiyou|info|access|"
+    r"お問い?合わ?せ|会社概要|会社案内|企業情報|会社情報|アクセス|店舗情報",
+    re.I,
+)
+BAD_EMAIL_PARTS = ("example.", "sentry", "wixpress", "noreply", "no-reply", "@2x", ".png", ".jpg", ".gif", ".webp", ".svg")
+PREFERRED_LOCAL = ("info", "contact", "sales", "eigyo", "office", "support", "toiawase", "inquiry")
+
+
+# ---------------------------------------------------------------- DB
+def db_connect(path: str) -> sqlite3.Connection:
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS companies (
+          id INTEGER PRIMARY KEY,
+          name TEXT,
+          url TEXT UNIQUE,
+          email TEXT,
+          status TEXT NOT NULL DEFAULT 'new',
+          note TEXT,
+          source TEXT,
+          collected_at TEXT,
+          sent_at TEXT,
+          error TEXT
+        );
+        CREATE TABLE IF NOT EXISTS unsubscribes (
+          email TEXT PRIMARY KEY,
+          added_at TEXT
+        );
+        """
+    )
+    return con
+
+
+def now() -> str:
+    return dt.datetime.now().isoformat(timespec="seconds")
+
+
+# ---------------------------------------------------------------- HTTP / HTML
+class PageParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[tuple[str, str]] = []
+        self.text: list[str] = []
+        self.title = ""
+        self.site_name = ""
+        self.forms = 0
+        self._a_href: str | None = None
+        self._a_text: list[str] = []
+        self._in_title = False
+        self._skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ("script", "style", "noscript"):
+            self._skip += 1
+        elif tag == "a" and a.get("href"):
+            self._a_href, self._a_text = a["href"], []
+        elif tag == "title":
+            self._in_title = True
+        elif tag == "form":
+            self.forms += 1
+        elif tag == "meta" and a.get("property") == "og:site_name":
+            self.site_name = (a.get("content") or "").strip()
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript") and self._skip:
+            self._skip -= 1
+        elif tag == "a" and self._a_href is not None:
+            self.links.append((self._a_href, "".join(self._a_text).strip()))
+            self._a_href = None
+        elif tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._skip:
+            return
+        if self._in_title:
+            self.title += data
+        if self._a_href is not None:
+            self._a_text.append(data)
+        self.text.append(data)
+
+
+def fetch(url: str, timeout: int = 15) -> str | None:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "ja,en;q=0.5"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if "html" not in (r.headers.get("Content-Type") or "html"):
+                return None
+            raw = r.read(2_000_000)
+            charset = r.headers.get_content_charset()
+    except Exception:
+        return None
+    if not charset:
+        m = re.search(rb'charset=["\']?([A-Za-z0-9_\-]+)', raw[:4000])
+        charset = m.group(1).decode() if m else None
+    for enc in [c for c in (charset, "utf-8", "cp932", "euc-jp") if c]:
+        try:
+            return raw.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def parse(body: str) -> PageParser:
+    p = PageParser()
+    try:
+        p.feed(body)
+    except Exception:
+        pass
+    return p
+
+
+def site_root(url: str) -> str:
+    if "://" not in url:
+        url = "https://" + url
+    u = urllib.parse.urlparse(url.strip())
+    return f"{u.scheme}://{u.netloc}/"
+
+
+def host_of(url: str) -> str:
+    h = urllib.parse.urlparse(url).netloc.lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def robots_for(root: str) -> urllib.robotparser.RobotFileParser | None:
+    rp = urllib.robotparser.RobotFileParser()
+    body = fetch(urllib.parse.urljoin(root, "/robots.txt"))
+    if body is None:
+        return None  # robots.txt なし → 制限なしとして扱う
+    rp.parse(body.splitlines())
+    return rp
+
+
+def extract_emails(p: PageParser) -> set[str]:
+    found = set()
+    for href, _ in p.links:
+        if href.lower().startswith("mailto:"):
+            found.add(urllib.parse.unquote(href[7:].split("?")[0]))
+    text = " ".join(p.text).replace("＠", "@").replace("［at］", "@").replace("[at]", "@").replace("(at)", "@")
+    found.update(EMAIL_RE.findall(text))
+    return {e.strip().strip(".").lower() for e in found if not any(b in e.lower() for b in BAD_EMAIL_PARTS)}
+
+
+def pick_email(emails: set[str], site_host: str) -> str | None:
+    if not emails:
+        return None
+
+    def score(e: str) -> tuple:
+        local, _, dom = e.partition("@")
+        same = dom == site_host or site_host.endswith("." + dom) or dom.endswith("." + site_host)
+        return (not same, not local.startswith(PREFERRED_LOCAL), len(e))
+
+    return sorted(emails, key=score)[0]
+
+
+def clean_name(p: PageParser) -> str:
+    name = p.site_name or html.unescape(p.title).strip()
+    return re.split(r"\s*[|｜\-–—:：/／]\s*", name)[0].strip()[:80] if name else ""
+
+
+def crawl_site(url: str, max_pages: int, delay: float) -> dict:
+    root = site_root(url)
+    rp = robots_for(root)
+    allowed = lambda u: rp is None or rp.can_fetch(USER_AGENT, u)  # noqa: E731
+    if not allowed(root):
+        return {"url": root, "status": "skipped", "note": "robots.txtで収集禁止"}
+
+    body = fetch(root)
+    if body is None:
+        return {"url": root, "status": "failed", "note": "サイトに接続できません"}
+    top = parse(body)
+    name = clean_name(top)
+    pages = [top]
+    seen = {root}
+    candidates = []
+    for href, text in top.links:
+        full = urllib.parse.urljoin(root, href).split("#")[0]
+        if host_of(full) != host_of(root) or full in seen:
+            continue
+        if PAGE_HINTS.search(href) or PAGE_HINTS.search(text):
+            seen.add(full)
+            candidates.append(full)
+    for link in candidates[: max_pages - 1]:
+        if not allowed(link):
+            continue
+        time.sleep(delay)
+        b = fetch(link)
+        if b:
+            pages.append(parse(b))
+
+    all_text = "\n".join("".join(p.text) for p in pages)
+    if REFUSAL_RE.search(all_text):
+        m = REFUSAL_RE.search(all_text)
+        return {"url": root, "name": name, "status": "skipped", "note": f"受信拒否の表示あり: {m.group(0)[:60]}"}
+
+    emails = set().union(*(extract_emails(p) for p in pages))
+    email = pick_email(emails, host_of(root))
+    if not email:
+        has_form = any(p.forms for p in pages[1:])
+        return {"url": root, "name": name, "status": "no_email", "note": "問い合わせフォームのみ" if has_form else "メール記載なし"}
+    others = sorted(emails - {email})
+    return {"url": root, "name": name, "email": email, "status": "ready", "note": ("他候補: " + ", ".join(others[:3])) if others else ""}
+
+
+# ---------------------------------------------------------------- commands
+def read_lines(path: str) -> list[str]:
+    with open(path, encoding="utf-8") as f:
+        return [l.strip() for l in f if l.strip() and not l.startswith("#")]
+
+
+def cmd_harvest(a):
+    out_hosts: dict[str, str] = {}
+    for listing in read_lines(a.listing_file) if os.path.exists(a.listing_file) else [a.listing_file]:
+        body = fetch(listing)
+        if not body:
+            print(f"取得失敗: {listing}", file=sys.stderr)
+            continue
+        lh = host_of(listing)
+        for href, _ in parse(body).links:
+            full = urllib.parse.urljoin(listing, href)
+            if not full.startswith("http"):
+                continue
+            h = host_of(full)
+            if h and h != lh and not re.search(r"(facebook|twitter|x\.com|instagram|youtube|line\.me|google|yahoo|apple)", h):
+                out_hosts.setdefault(h, site_root(full))
+        time.sleep(a.delay)
+    with open(a.out, "a", encoding="utf-8") as f:
+        for root in out_hosts.values():
+            f.write(root + "\n")
+    print(f"{len(out_hosts)} 件のサイトURLを {a.out} に追記しました")
+
+
+def cmd_collect(a):
+    con = db_connect(a.db)
+    urls = [site_root(u) for u in read_lines(a.urls_file)]
+    done = {r["url"] for r in con.execute("SELECT url FROM companies WHERE status != 'failed'")}
+    todo = [u for u in dict.fromkeys(urls) if a.refresh or u not in done]
+    print(f"{len(todo)} サイトを巡回します（既存 {len(urls) - len(todo)} 件はスキップ）")
+    for i, u in enumerate(todo, 1):
+        r = crawl_site(u, a.max_pages, a.delay)
+        con.execute(
+            """INSERT INTO companies(name,url,email,status,note,source,collected_at) VALUES(?,?,?,?,?,'crawl',?)
+               ON CONFLICT(url) DO UPDATE SET name=excluded.name,email=excluded.email,status=excluded.status,
+               note=excluded.note,collected_at=excluded.collected_at WHERE companies.status NOT IN ('sent','unsubscribed')""",
+            (r.get("name"), r["url"], r.get("email"), r["status"], r.get("note"), now()),
+        )
+        con.commit()
+        print(f"[{i}/{len(todo)}] {r['status']:9} {r.get('email') or '-':35} {r.get('name') or ''}  {r['url']}")
+        time.sleep(a.delay)
+
+
+def cmd_import(a):
+    con = db_connect(a.db)
+    n = 0
+    with open(a.csv_file, encoding="utf-8-sig") as f:
+        for row in csv.DictReader(f):
+            email = (row.get("email") or "").strip().lower() or None
+            url = site_root(row["url"]) if row.get("url") else f"manual:{email}"
+            con.execute(
+                """INSERT INTO companies(name,url,email,status,note,source,collected_at) VALUES(?,?,?,?,?,'csv',?)
+                   ON CONFLICT(url) DO UPDATE SET name=excluded.name,email=excluded.email,status=excluded.status
+                   WHERE companies.status NOT IN ('sent','unsubscribed')""",
+                (row.get("name"), url, email, "ready" if email else "new", row.get("note"), now()),
+            )
+            n += 1
+    con.commit()
+    print(f"{n} 件を取り込みました")
+
+
+def cmd_export(a):
+    con = db_connect(a.db)
+    rows = con.execute("SELECT name,url,email,status,note,sent_at,error FROM companies ORDER BY id").fetchall()
+    with open(a.out, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["name", "url", "email", "status", "note", "sent_at", "error"])
+        w.writerows([tuple(r) for r in rows])
+    print(f"{len(rows)} 件を {a.out} に書き出しました（Excelで開けます）")
+
+
+def cmd_unsub(a):
+    con = db_connect(a.db)
+    for e in a.emails:
+        con.execute("INSERT OR IGNORE INTO unsubscribes VALUES(?,?)", (e.lower(), now()))
+        con.execute("UPDATE companies SET status='unsubscribed' WHERE email=?", (e.lower(),))
+    con.commit()
+    print(f"{len(a.emails)} 件を配信停止にしました")
+
+
+def cmd_status(a):
+    con = db_connect(a.db)
+    for r in con.execute("SELECT status, COUNT(*) c FROM companies GROUP BY status ORDER BY c DESC"):
+        print(f"{r['status']:13} {r['c']}")
+    today = dt.date.today().isoformat()
+    print(f"本日の送信数   {con.execute('SELECT COUNT(*) FROM companies WHERE sent_at LIKE ?', (today + '%',)).fetchone()[0]}")
+    print(f"配信停止登録   {con.execute('SELECT COUNT(*) FROM unsubscribes').fetchone()[0]}")
+
+
+# ---------------------------------------------------------------- mail
+def load_config(path: str) -> dict:
+    if not os.path.exists(path):
+        sys.exit(f"{path} がありません。config.example.json をコピーして作成してください。")
+    with open(path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    s = cfg["sender"]
+    missing = [k for k in ("company", "name", "email", "address", "phone") if not s.get(k)]
+    if missing:
+        sys.exit(f"config.json の sender に必須項目がありません: {missing}（特定電子メール法の表示義務のため）")
+    return cfg
+
+
+def render(cfg: dict, template_path: str, row: sqlite3.Row) -> tuple[str, str]:
+    with open(template_path, encoding="utf-8") as f:
+        raw = f.read()
+    first, _, body = raw.partition("\n")
+    if not first.lower().startswith("subject:"):
+        sys.exit("テンプレートの1行目は 'Subject: 件名' にしてください")
+    s = cfg["sender"]
+    vars_ = defaultdict(str, {**{f"sender_{k}": v for k, v in s.items()}, "company": row["name"] or "ご担当者", "url": row["url"]})
+    subject = first[8:].strip().format_map(vars_)
+    unsub = cfg.get("unsubscribe_email") or s["email"]
+    footer = (
+        "\n\n――――――――――――――――――――\n"
+        f"{s['company']}　{s['name']}\n{s['address']}\nTEL: {s['phone']}\nMail: {s['email']}\n"
+        f"{s.get('website', '')}\n"
+        "――――――――――――――――――――\n"
+        "今後このようなご案内が不要な場合は、お手数ですが本メールに「配信停止」とご返信いただくか、\n"
+        f"{unsub} までご連絡ください。以後お送りいたしません。\n"
+    )
+    return subject, body.lstrip("\n").format_map(vars_).rstrip() + footer
+
+
+def send_resend(cfg, to, subject, text):
+    key = os.environ.get("RESEND_API_KEY") or sys.exit("環境変数 RESEND_API_KEY を設定してください")
+    s = cfg["sender"]
+    unsub = cfg.get("unsubscribe_email") or s["email"]
+    payload = {
+        "from": formataddr((f"{s['company']} {s['name']}", cfg.get("from_email") or s["email"])),
+        "to": [to],
+        "reply_to": s["email"],
+        "subject": subject,
+        "text": text,
+        "headers": {"List-Unsubscribe": f"<mailto:{unsub}?subject=unsubscribe>"},
+    }
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": USER_AGENT},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        r.read()
+
+
+def send_gmail(cfg, to, subject, text):
+    user = os.environ.get("GMAIL_ADDRESS") or sys.exit("環境変数 GMAIL_ADDRESS を設定してください")
+    pw = os.environ.get("GMAIL_APP_PASSWORD") or sys.exit("環境変数 GMAIL_APP_PASSWORD（アプリパスワード）を設定してください")
+    s = cfg["sender"]
+    unsub = cfg.get("unsubscribe_email") or s["email"]
+    m = EmailMessage()
+    m["From"] = formataddr((f"{s['company']} {s['name']}", user))
+    m["To"] = to
+    m["Reply-To"] = s["email"]
+    m["Subject"] = subject
+    m["Message-ID"] = make_msgid(domain=user.split("@")[1])
+    m["List-Unsubscribe"] = f"<mailto:{unsub}?subject=unsubscribe>"
+    m.set_content(text)
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
+        smtp.login(user, pw)
+        smtp.send_message(m)
+
+
+def sendable(con, limit: int) -> list[sqlite3.Row]:
+    return con.execute(
+        """SELECT * FROM companies c WHERE status='ready' AND email IS NOT NULL
+           AND email NOT IN (SELECT email FROM unsubscribes)
+           AND email NOT IN (SELECT email FROM companies WHERE status='sent' AND email IS NOT NULL)
+           GROUP BY email ORDER BY id LIMIT ?""",
+        (limit,),
+    ).fetchall()
+
+
+def cmd_preview(a):
+    cfg = load_config(a.config)
+    con = db_connect(a.db)
+    rows = sendable(con, a.n)
+    if not rows:
+        print("送信可能な宛先がありません（status=ready のものが対象です）")
+    for r in rows:
+        subject, text = render(cfg, a.template, r)
+        print(f"To: {r['email']}\nSubject: {subject}\n\n{text}\n{'=' * 60}")
+
+
+def cmd_send(a):
+    cfg = load_config(a.config)
+    con = db_connect(a.db)
+    daily = int(cfg.get("daily_limit", 50))
+    today = dt.date.today().isoformat()
+    sent_today = con.execute("SELECT COUNT(*) FROM companies WHERE sent_at LIKE ?", (today + "%",)).fetchone()[0]
+    quota = max(0, min(daily - sent_today, a.limit or daily))
+    rows = sendable(con, quota)
+    provider = cfg.get("provider", "resend")
+    sender = {"resend": send_resend, "gmail": send_gmail}[provider]
+    lo, hi = cfg.get("interval_seconds", [30, 90])
+    mode = "本番送信" if a.live else "ドライラン（送信しません。本番は --live）"
+    print(f"{mode} / provider={provider} / 本日送信済 {sent_today}/{daily} / 今回 {len(rows)} 件")
+    for i, r in enumerate(rows, 1):
+        subject, text = render(cfg, a.template, r)
+        if not a.live:
+            print(f"[{i}] (dry) {r['email']}  {subject}")
+            continue
+        try:
+            sender(cfg, r["email"], subject, text)
+            con.execute("UPDATE companies SET status='sent', sent_at=?, error=NULL WHERE id=?", (now(), r["id"]))
+            print(f"[{i}/{len(rows)}] 送信 {r['email']}")
+        except (urllib.error.HTTPError) as e:
+            err = f"{e.code} {e.read().decode(errors='replace')[:200]}"
+            con.execute("UPDATE companies SET status='failed', error=? WHERE id=?", (err, r["id"]))
+            print(f"[{i}/{len(rows)}] 失敗 {r['email']}: {err}")
+            if e.code in (401, 403, 429):
+                con.commit()
+                sys.exit("認証エラーまたはレート制限のため中断しました")
+        except Exception as e:  # noqa: BLE001
+            con.execute("UPDATE companies SET status='failed', error=? WHERE id=?", (str(e)[:200], r["id"]))
+            print(f"[{i}/{len(rows)}] 失敗 {r['email']}: {e}")
+        con.commit()
+        if i < len(rows):
+            time.sleep(random.uniform(lo, hi))
+
+
+# ---------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser(description="営業メール一括配信ツール")
+    ap.add_argument("--db", default=DEFAULT_DB)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("harvest", help="一覧ページから各社サイトURLを抽出")
+    p.add_argument("listing_file", help="一覧ページのURL、またはURLを1行ずつ書いたファイル")
+    p.add_argument("--out", default="urls.txt")
+    p.add_argument("--delay", type=float, default=2.0)
+    p.set_defaults(func=cmd_harvest)
+
+    p = sub.add_parser("collect", help="各社サイトから公開メールアドレスを収集")
+    p.add_argument("urls_file")
+    p.add_argument("--max-pages", type=int, default=6)
+    p.add_argument("--delay", type=float, default=1.5, help="リクエスト間隔（秒）")
+    p.add_argument("--refresh", action="store_true", help="収集済みサイトも再巡回")
+    p.set_defaults(func=cmd_collect)
+
+    p = sub.add_parser("import", help="CSV(name,url,email)を取り込む")
+    p.add_argument("csv_file")
+    p.set_defaults(func=cmd_import)
+
+    p = sub.add_parser("export", help="CSVに書き出す")
+    p.add_argument("--out", default="companies.csv")
+    p.set_defaults(func=cmd_export)
+
+    for name, fn, h in (("preview", cmd_preview, "文面を確認"), ("send", cmd_send, "送信")):
+        p = sub.add_parser(name, help=h)
+        p.add_argument("--config", default=DEFAULT_CONFIG)
+        p.add_argument("--template", default=os.path.join(HERE, "template.txt"))
+        if name == "preview":
+            p.add_argument("-n", type=int, default=2)
+        else:
+            p.add_argument("--live", action="store_true", help="実際に送信する")
+            p.add_argument("--limit", type=int, default=0, help="今回の最大送信数")
+        p.set_defaults(func=fn)
+
+    p = sub.add_parser("unsub", help="配信停止を登録")
+    p.add_argument("emails", nargs="+")
+    p.set_defaults(func=cmd_unsub)
+
+    sub.add_parser("status", help="進捗表示").set_defaults(func=cmd_status)
+
+    a = ap.parse_args()
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()

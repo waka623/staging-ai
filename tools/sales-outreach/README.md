@@ -1,0 +1,58 @@
+# 営業メール一括配信ツール
+
+各社サイトから公開メールアドレスを集め、テンプレートで社名を差し込んだ営業メールを1日あたりの上限を守って自動送信するコマンドラインツールです。Python 3.10以上の標準ライブラリだけで動きます（インストール不要）。
+
+## 流れ
+
+```bash
+cd tools/sales-outreach
+cp config.example.json config.json      # 送信者情報を記入
+cp template.example.txt template.txt    # 文面を記入
+
+# 1. リストを作る（どちらか、または両方）
+python3 outreach.py harvest "https://業界団体の会員一覧ページ"   # → urls.txt に各社URLを追記
+python3 outreach.py import my_list.csv                         # 手持ちCSV (name,url,email)
+
+# 2. 各社サイトからメールアドレスを収集
+python3 outreach.py collect urls.txt
+
+# 3. 結果をExcelで確認（任意）
+python3 outreach.py export --out companies.csv
+
+# 4. 文面確認 → ドライラン → 本番
+python3 outreach.py preview
+python3 outreach.py send
+python3 outreach.py send --live
+
+# 配信停止の申し出があったら
+python3 outreach.py unsub someone@example.co.jp
+python3 outreach.py status
+```
+
+`send --live` を毎日1回実行すれば（cron等）、`daily_limit` 件ずつ自動で未送信先へ送ります。1000社なら50件/日で約20営業日です。
+
+## 送信手段
+
+| provider | 必要な環境変数 | 備考 |
+|---|---|---|
+| `resend` | `RESEND_API_KEY` | 独自ドメインを Resend で認証（SPF/DKIM）しておく。`from_email` はそのドメインのアドレス |
+| `gmail` | `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` | Googleアカウントで2段階認証を有効にしてアプリパスワードを発行 |
+
+## ステータス
+
+| status | 意味 |
+|---|---|
+| `ready` | 送信待ち |
+| `sent` | 送信済み（同じアドレスへは二度送らない） |
+| `no_email` | メール記載なし／フォームのみ（手動でフォーム営業する対象） |
+| `skipped` | robots.txt で収集禁止、または「営業メールお断り」等の表示あり |
+| `unsubscribed` | 配信停止 |
+| `failed` | 送信・接続失敗（`error` 列に理由） |
+
+## 法令面で組み込んでいること（特定電子メール法）
+
+- 送信先は「サイトで公表されているアドレス」に限定し、「営業メールお断り」等の表示があるサイトは自動除外
+- 全メールに送信者の氏名・住所・電話・メール、配信停止の方法を自動で付記（`config.json` の sender が未記入だと送信不可）
+- 配信停止登録したアドレスへは送らない（`List-Unsubscribe` ヘッダーも付与）
+
+拒否表示の検出は文言パターンによる自動判定のため、取りこぼしがありえます。送信前に `export` したCSVを目視で確認することをおすすめします。

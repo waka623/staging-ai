@@ -1,0 +1,5 @@
+config.json
+template.txt
+*.db
+urls.txt
+companies.csv

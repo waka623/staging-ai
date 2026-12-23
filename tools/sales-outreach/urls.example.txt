@@ -1,0 +1,2 @@
+# 1行に1社のサイトURL（# で始まる行は無視）
+https://example.co.jp/
