@@ -7,7 +7,7 @@
 ```bash
 cd tools/sales-outreach
 cp config.example.json config.json      # 送信者情報を記入
-cp template.example.txt template.txt    # 文面を記入（教育業向けは template.education.example.txt）
+cp template.example.txt template.txt    # 文面を記入（飲食・美容・宿泊など店舗向け。教育業向けは template.education.example.txt）
 
 # 1. リストを作る（どちらか、または両方）
 python3 outreach.py harvest "https://業界団体の会員一覧ページ"   # → urls.txt に各社URLを追記
