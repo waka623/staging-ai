@@ -21,7 +21,8 @@ python3 outreach.py export --out companies.csv
 
 # 4. 文面確認 → ドライラン → 本番
 python3 outreach.py preview
-python3 outreach.py send
+python3 outreach.py send                          # ドライラン（何も送らない）
+python3 outreach.py send --test-to 自分@example.com  # 自分宛てに最大3通だけ実送信
 python3 outreach.py send --live
 
 # 配信停止の申し出があったら

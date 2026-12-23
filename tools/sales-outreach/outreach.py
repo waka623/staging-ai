@@ -451,10 +451,18 @@ def cmd_send(a):
     provider = cfg.get("provider", "resend")
     sender = {"resend": send_resend, "gmail": send_gmail}[provider]
     lo, hi = cfg.get("interval_seconds", [30, 90])
-    mode = "本番送信" if a.live else "ドライラン（送信しません。本番は --live）"
+    if a.test_to:
+        rows = rows[:3]
+        mode = f"テスト送信（宛先はすべて {a.test_to}。送信済みにはしません）"
+    else:
+        mode = "本番送信" if a.live else "ドライラン（送信しません。本番は --live）"
     print(f"{mode} / provider={provider} / 本日送信済 {sent_today}/{daily} / 今回 {len(rows)} 件")
     for i, r in enumerate(rows, 1):
         subject, text = render(cfg, a.template, r)
+        if a.test_to:
+            sender(cfg, a.test_to, "[テスト] " + subject, f"（本来の宛先: {r['email']}）\n\n" + text)
+            print(f"[{i}] テスト送信 {a.test_to} ← 本来 {r['email']}")
+            continue
         if not a.live:
             print(f"[{i}] (dry) {r['email']}  {subject}")
             continue
@@ -513,6 +521,7 @@ def main():
         else:
             p.add_argument("--live", action="store_true", help="実際に送信する")
             p.add_argument("--limit", type=int, default=0, help="今回の最大送信数")
+            p.add_argument("--test-to", help="営業先ではなくこのアドレスに最大3通送る（送信済みにしない）")
         p.set_defaults(func=fn)
 
     p = sub.add_parser("unsub", help="配信停止を登録")
