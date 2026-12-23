@@ -499,8 +499,12 @@ def hash_password(pw: str) -> str:
     import secrets
 
     salt = secrets.token_bytes(16)
-    dk = hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    return f"scrypt${salt.hex()}${dk.hex()}"
+    if hasattr(hashlib, "scrypt"):
+        dk = hashlib.scrypt(pw.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+        return f"scrypt${salt.hex()}${dk.hex()}"
+    # 古いPython（macOS標準のPython等）は scrypt が無いので PBKDF2 を使う
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, 600_000)
+    return f"pbkdf2$600000${salt.hex()}${dk.hex()}"
 
 
 def verify_password(pw: str, stored: str) -> bool:
@@ -508,11 +512,16 @@ def verify_password(pw: str, stored: str) -> bool:
     import hmac
 
     try:
-        _, salt, dk = stored.split("$")
-        got = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1, dklen=32)
-        return hmac.compare_digest(got.hex(), dk)
+        parts = stored.split("$")
+        if parts[0] == "scrypt":
+            got = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(parts[1]), n=2**14, r=8, p=1, dklen=32)
+            return hmac.compare_digest(got.hex(), parts[2])
+        if parts[0] == "pbkdf2":
+            got = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(parts[2]), int(parts[1]))
+            return hmac.compare_digest(got.hex(), parts[3])
     except Exception:
-        return False
+        pass
+    return False
 
 
 def cmd_user(a):
