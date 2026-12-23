@@ -263,7 +263,7 @@ def crawl_site(url: str, max_pages: int, delay: float) -> dict:
 
 # ---------------------------------------------------------------- commands
 def read_lines(path: str) -> list[str]:
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:
         # 「#」以降はコメントとして無視（行頭でも行の途中でも）
         return [l.split(" #")[0].split("\t#")[0].strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
 
