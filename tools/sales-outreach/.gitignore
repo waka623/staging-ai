@@ -3,3 +3,4 @@ template.txt
 *.db
 urls.txt
 companies.csv
+__pycache__/
