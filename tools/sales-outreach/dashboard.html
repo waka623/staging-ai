@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>営業メール ダッシュボード</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --bg: #f6f6f4;
+  --surface-1: #ffffff;
+  --border: #e4e4e0;
+  --grid: #ececea;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --series-1: #257de0;
+  --ramp-1: #0e3d7e; --ramp-2: #1757ac; --ramp-3: #2370cd; --ramp-4: #519ced; --ramp-5: #84b9f3;
+  --ref: #9c9c9c;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --neutral: #9c9c9c; --info: #257de0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --bg: #111111; --surface-1: #191919; --border: #2e2e2e; --grid: #262626;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --series-1: #338ced;
+    --ramp-1: #9dc8f7; --ramp-2: #6aabf1; --ramp-3: #338ced; --ramp-4: #2370cd; --ramp-5: #1757ac;
+    --ref: #666666; --info: #338ced;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
+.viz-root { background: var(--bg); color: var(--text-primary); min-height: 100vh; padding: 24px; }
+.wrap { max-width: 1200px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
+.muted { color: var(--text-secondary); font-size: 12px; }
+button, select, input { font: inherit; font-size: 13px; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; }
+button { cursor: pointer; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.kpi .label { font-size: 12px; color: var(--text-secondary); }
+.kpi .value { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 4px; }
+.kpi .value small { font-size: 14px; font-weight: 500; color: var(--text-secondary); }
+.kpi .sub { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+.progress { height: 6px; background: var(--grid); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--series-1); border-radius: 3px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+.funnel-row { display: grid; grid-template-columns: 96px 1fr 120px; align-items: center; gap: 10px; margin: 8px 0; font-size: 13px; }
+.funnel-row .bar { height: 22px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.funnel-row .num { font-variant-numeric: tabular-nums; }
+.funnel-row .num span { color: var(--text-secondary); font-size: 12px; margin-left: 4px; }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+.tooltip { position: fixed; white-space: nowrap; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12); display: none; z-index: 10; }
+.status-row { display: grid; grid-template-columns: 22px 110px 1fr 48px; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+.status-row .track { height: 10px; background: var(--grid); border-radius: 0 4px 4px 0; }
+.status-row .fill { height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.status-row .n { text-align: right; font-variant-numeric: tabular-nums; }
+.badge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+.filters input { min-width: 240px; }
+.table-wrap { overflow-x: auto; max-height: 560px; overflow-y: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { position: sticky; top: 0; background: var(--surface-1); color: var(--text-secondary); font-weight: 600; font-size: 12px; }
+td.note { color: var(--text-secondary); max-width: 260px; }
+a { color: var(--series-1); }
+details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+.empty { padding: 32px; text-align: center; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<div class="wrap">
+  <header>
+    <h1>営業メール ダッシュボード</h1>
+    <div class="muted"><span id="updated">読み込み中…</span>　<button id="reload">更新</button></div>
+  </header>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>ファネル（収集 → 商談）</h2>
+      <div id="funnel"></div>
+    </div>
+    <div class="card">
+      <h2>ステータス内訳</h2>
+      <div id="statuses"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>日別送信数（直近30日）</h2>
+    <div id="daily"></div>
+    <details><summary>表で見る</summary><div class="table-wrap" style="max-height:240px"><table id="daily-table"></table></div></details>
+  </section>
+
+  <section class="card">
+    <h2>送信先リスト</h2>
+    <div class="filters">
+      <input id="q" type="search" placeholder="会社名・メール・URLで検索">
+      <select id="fstatus"><option value="">すべてのステータス</option></select>
+      <span class="muted" id="count"></span>
+    </div>
+    <div class="table-wrap"><table id="list"></table></div>
+    <p class="muted">返信が来たら「状態を変更」で「返信あり」「商談化」に、断られたら「配信停止」にしてください（配信停止は今後送信されません）。</p>
+  </section>
+</div>
+<div class="tooltip" id="tip"></div>
+</div>
+
+<script>
+const STATUS = {
+  new:          { label: "未処理",       color: "var(--neutral)",  icon: "○" },
+  ready:        { label: "送信待ち",     color: "var(--info)",     icon: "◷" },
+  sent:         { label: "送信済",       color: "var(--info)",     icon: "✓" },
+  replied:      { label: "返信あり",     color: "var(--good)",     icon: "✉" },
+  meeting:      { label: "商談化",       color: "var(--good)",     icon: "★" },
+  no_email:     { label: "アドレスなし", color: "var(--neutral)",  icon: "－" },
+  skipped:      { label: "自動除外",     color: "var(--warning)",  icon: "⚠" },
+  excluded:     { label: "対象外",       color: "var(--neutral)",  icon: "×" },
+  unsubscribed: { label: "配信停止",     color: "var(--serious)",  icon: "⊘" },
+  failed:       { label: "失敗",         color: "var(--critical)", icon: "!" },
+};
+const MANUAL = ["ready", "replied", "meeting", "unsubscribed", "excluded"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : 0);
+const fmt = (n) => n.toLocaleString("ja-JP");
+const tip = $("tip");
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block"; const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(e.clientX + 12, innerWidth - r.width - 8) + "px"; tip.style.top = Math.min(e.clientY + 12, innerHeight - r.height - 8) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+const badge = (s) => { const m = STATUS[s] || { label: s, color: "var(--neutral)", icon: "・" };
+  return `<span class="badge"><span class="dot" style="background:${m.color}"></span>${m.icon} ${esc(m.label)}</span>`; };
+
+let DATA = null;
+
+function renderKpis(d) {
+  const t = d.totals;
+  const remainDays = d.daily_limit ? Math.ceil(t.ready / d.daily_limit) : 0;
+  const tiles = [
+    { label: "送信済", value: `${fmt(t.sent)} <small>/ ${fmt(d.goal)}社</small>`, sub: `目標達成率 ${pct(t.sent, d.goal)}%`, progress: pct(t.sent, d.goal) },
+    { label: "本日の送信", value: `${fmt(t.sent_today)} <small>/ ${fmt(d.daily_limit)}</small>`, sub: `1日の上限に対して ${pct(t.sent_today, d.daily_limit)}%`, progress: pct(t.sent_today, d.daily_limit) },
+    { label: "送信待ち", value: fmt(t.ready), sub: t.ready ? `今のペースで約${remainDays}日で送信完了` : "送信待ちはありません" },
+    { label: "返信", value: fmt(t.replied), sub: `返信率 ${pct(t.replied, t.sent)}%（送信済に対して）` },
+    { label: "商談化", value: fmt(t.meeting), sub: `商談化率 ${pct(t.meeting, t.sent)}%` },
+    { label: "アドレス取得", value: fmt(t.with_email), sub: `取得率 ${pct(t.with_email, t.collected)}%（${fmt(t.collected)}サイト中）` },
+  ];
+  $("kpis").innerHTML = tiles.map((k) => `<div class="card kpi"><div class="label">${k.label}</div><div class="value">${k.value}</div>
+    ${k.progress !== undefined ? `<div class="progress" role="img" aria-label="${k.progress}%"><div style="width:${Math.min(100, k.progress)}%"></div></div>` : ""}
+    <div class="sub">${k.sub}</div></div>`).join("");
+}
+
+function renderFunnel(d) {
+  const t = d.totals;
+  const steps = [["収集サイト", t.collected], ["アドレス取得", t.with_email], ["送信済", t.sent], ["返信", t.replied], ["商談化", t.meeting]];
+  const max = Math.max(1, steps[0][1]);
+  $("funnel").innerHTML = steps.map(([name, n], i) => {
+    const prev = i ? steps[i - 1][1] : null;
+    return `<div class="funnel-row"><div>${name}</div>
+      <div><div class="bar" style="width:${(n / max) * 100}%;background:var(--ramp-${i + 1})"></div></div>
+      <div class="num">${fmt(n)}${prev !== null ? `<span>前段の${pct(n, prev)}%</span>` : ""}</div></div>`;
+  }).join("");
+}
+
+function renderStatuses(d) {
+  const entries = Object.entries(d.by_status).sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...entries.map((e) => e[1]));
+  $("statuses").innerHTML = entries.length ? entries.map(([s, n]) => { const m = STATUS[s] || { label: s, icon: "・", color: "var(--neutral)" };
+    return `<div class="status-row"><span class="dot" style="background:${m.color}"></span><span>${m.icon} ${esc(m.label)}</span>
+      <div class="track"><div class="fill" style="width:${(n / max) * 100}%"></div></div><span class="n">${fmt(n)}</span></div>`; }).join("")
+    : `<div class="empty">まだデータがありません</div>`;
+}
+
+function renderDaily(d) {
+  const map = Object.fromEntries(d.daily.map((r) => [r.d, r.c]));
+  const days = [];
+  const base = new Date(d.today + "T00:00:00");
+  for (let i = 29; i >= 0; i--) { const x = new Date(base); x.setDate(base.getDate() - i);
+    const k = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+    days.push({ d: k, c: map[k] || 0 }); }
+  const W = 1100, H = 220, L = 36, R = 8, T = 12, B = 26;
+  const yMax = Math.max(d.daily_limit, ...days.map((x) => x.c), 1);
+  const ticks = niceTicks(yMax);
+  const top = ticks[ticks.length - 1];
+  const pw = (W - L - R) / days.length, bw = Math.max(2, pw - 4);
+  const y = (v) => T + (H - T - B) * (1 - v / top);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="日別送信数">`;
+  ticks.forEach((v) => { svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`; });
+  days.forEach((x, i) => { const bx = L + i * pw + 2, h = y(0) - y(x.c);
+    if (x.c) svg += `<path d="${roundTop(bx, y(x.c), bw, h, Math.min(4, bw / 2, h))}" fill="var(--series-1)"/>`;
+    svg += `<rect x="${L + i * pw}" y="${T}" width="${pw}" height="${H - T - B}" fill="transparent" data-i="${i}"/>`;
+    if (i % 5 === 4 || i === 29) svg += `<text x="${bx + bw / 2}" y="${H - 8}" text-anchor="middle">${x.d.slice(5).replace("-", "/")}</text>`; });
+  if (d.daily_limit) svg += `<line x1="${L}" x2="${W - R}" y1="${y(d.daily_limit)}" y2="${y(d.daily_limit)}" stroke="var(--ref)" stroke-dasharray="4 4"/>
+    <text x="${W - R}" y="${y(d.daily_limit) - 4}" text-anchor="end">1日の上限 ${d.daily_limit}</text>`;
+  svg += `</svg>`;
+  $("daily").innerHTML = svg;
+  $("daily").querySelectorAll("rect[data-i]").forEach((r) => {
+    r.addEventListener("mousemove", (e) => { const x = days[+r.dataset.i]; showTip(e, `${x.d}<br><b>${x.c}</b> 通送信`); });
+    r.addEventListener("mouseleave", hideTip); });
+  $("daily-table").innerHTML = `<tr><th>日付</th><th>送信数</th></tr>` + days.slice().reverse().map((x) => `<tr><td>${x.d}</td><td>${x.c}</td></tr>`).join("");
+}
+function roundTop(x, y, w, h, r) { return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`; }
+function niceTicks(max) { const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find((s) => max / s <= 5) || Math.ceil(max / 5);
+  const out = []; for (let v = 0; v <= max + step - 1e-9; v += step) out.push(v); if (out[out.length - 1] < max) out.push(out[out.length - 1] + step); return out; }
+
+function renderList() {
+  const q = $("q").value.trim().toLowerCase(), fs = $("fstatus").value;
+  const rows = DATA.rows.filter((r) => (!fs || r.status === fs) &&
+    (!q || [r.name, r.email, r.url].some((v) => (v || "").toLowerCase().includes(q))));
+  $("count").textContent = `${fmt(rows.length)} 件`;
+  const shown = rows.slice(0, 500);
+  $("list").innerHTML = `<tr><th>会社名</th><th>メール</th><th>状態</th><th>送信日</th><th>返信日</th><th>メモ</th><th>状態を変更</th></tr>` +
+    (shown.length ? shown.map((r) => `<tr>
+      <td>${r.url && !r.url.startsWith("manual:") ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name || r.url)}</a>` : esc(r.name)}</td>
+      <td>${esc(r.email || "－")}</td><td>${badge(r.status)}</td>
+      <td>${esc((r.sent_at || "").slice(0, 10)) || "－"}</td><td>${esc((r.replied_at || "").slice(0, 10)) || "－"}</td>
+      <td class="note">${esc(r.error || r.note || "")}</td>
+      <td><select data-id="${r.id}" aria-label="状態を変更"><option value="">変更…</option>${MANUAL.filter((s) => s !== r.status).map((s) => `<option value="${s}">${STATUS[s].label}</option>`).join("")}</select></td>
+    </tr>`).join("") : `<tr><td colspan="7" class="empty">該当する会社はありません</td></tr>`);
+  if (rows.length > 500) $("count").textContent += "（先頭500件を表示。検索で絞り込めます）";
+  $("list").querySelectorAll("select[data-id]").forEach((s) => s.addEventListener("change", async () => {
+    if (!s.value) return;
+    if (s.value === "unsubscribed" && !confirm("配信停止にすると今後このアドレスには送信されません。よろしいですか？")) { s.value = ""; return; }
+    const res = await fetch("/api/status", { method: "POST", headers: { "Content-Type": "application/json", "X-Outreach": "1" },
+      body: JSON.stringify({ id: +s.dataset.id, status: s.value }) });
+    if (!res.ok) alert("更新に失敗しました"); await load();
+  }));
+}
+
+async function load() {
+  const res = await fetch("/api/data", { cache: "no-store" });
+  DATA = await res.json();
+  $("updated").textContent = `最終更新 ${DATA.generated_at.replace("T", " ")}`;
+  const sel = $("fstatus"), cur = sel.value;
+  sel.innerHTML = `<option value="">すべてのステータス</option>` + Object.keys(DATA.by_status).map((s) => `<option value="${s}">${(STATUS[s] || { label: s }).label}</option>`).join("");
+  sel.value = DATA.by_status[cur] ? cur : "";
+  renderKpis(DATA); renderFunnel(DATA); renderStatuses(DATA); renderDaily(DATA); renderList();
+}
+$("q").addEventListener("input", renderList);
+$("fstatus").addEventListener("change", renderList);
+$("reload").addEventListener("click", load);
+setInterval(() => { if (!document.hidden && document.activeElement?.tagName !== "SELECT") load(); }, 30000);
+load().catch(() => { $("updated").textContent = "データを読み込めませんでした（dashboard コマンドが動いているか確認してください）"; });
+</script>
+</body>
+</html>

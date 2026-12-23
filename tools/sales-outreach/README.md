@@ -25,12 +25,26 @@ python3 outreach.py send                          # ドライラン（何も送�
 python3 outreach.py send --test-to 自分@example.com  # 自分宛てに最大3通だけ実送信
 python3 outreach.py send --live
 
+# 進捗をブラウザで見る（ダッシュボード）
+python3 outreach.py dashboard
+
 # 配信停止の申し出があったら
 python3 outreach.py unsub someone@example.co.jp
 python3 outreach.py status
 ```
 
 `send --live` を毎日1回実行すれば（cron等）、`daily_limit` 件ずつ自動で未送信先へ送ります。1000社なら50件/日で約20営業日です。
+
+## ダッシュボード
+
+`python3 outreach.py dashboard` を実行するとブラウザで http://127.0.0.1:8765/ が開きます（自分のPCの中だけで動き、外部には公開されません）。
+
+- 送信済（目標1000社に対する達成率）、本日の送信数、送信待ち（完了までの見込み日数）、返信・商談化の数と率、アドレス取得率
+- ファネル（収集 → アドレス取得 → 送信 → 返信 → 商談化）とステータス内訳
+- 直近30日の日別送信数
+- 送信先リスト（検索・ステータス絞り込み）。返信が来た会社は「返信あり」「商談化」、断られた会社は「配信停止」に画面から変更できます
+
+30秒ごとに自動更新されます。目標社数は `config.json` の `goal`（省略時1000）で変えられます。
 
 ## 送信手段
 

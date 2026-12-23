@@ -78,6 +78,9 @@ def db_connect(path: str) -> sqlite3.Connection:
         );
         """
     )
+    cols = {r[1] for r in con.execute("PRAGMA table_info(companies)")}
+    if "replied_at" not in cols:
+        con.execute("ALTER TABLE companies ADD COLUMN replied_at TEXT")
     return con
 
 
@@ -423,7 +426,7 @@ def sendable(con, limit: int) -> list[sqlite3.Row]:
     return con.execute(
         """SELECT * FROM companies c WHERE status='ready' AND email IS NOT NULL
            AND email NOT IN (SELECT email FROM unsubscribes)
-           AND email NOT IN (SELECT email FROM companies WHERE status='sent' AND email IS NOT NULL)
+           AND email NOT IN (SELECT email FROM companies WHERE sent_at IS NOT NULL AND email IS NOT NULL)
            GROUP BY email ORDER BY id LIMIT ?""",
         (limit,),
     ).fetchall()
@@ -485,6 +488,109 @@ def cmd_send(a):
             time.sleep(random.uniform(lo, hi))
 
 
+# ---------------------------------------------------------------- dashboard
+# ダッシュボードから手動で付けられるステータス（返信・商談の記録など）
+MANUAL_STATUSES = {"ready", "replied", "meeting", "unsubscribed", "excluded"}
+
+
+def dashboard_data(con) -> dict:
+    by_status = {r["status"]: r["c"] for r in con.execute("SELECT status, COUNT(*) c FROM companies GROUP BY status")}
+    one = lambda q, *a: con.execute(q, a).fetchone()[0]  # noqa: E731
+    daily = [dict(r) for r in con.execute(
+        """SELECT substr(sent_at,1,10) d, COUNT(*) c FROM companies WHERE sent_at IS NOT NULL
+           AND sent_at >= date('now','localtime','-29 days') GROUP BY d ORDER BY d""")]
+    rows = [dict(r) for r in con.execute(
+        "SELECT id,name,url,email,status,note,collected_at,sent_at,replied_at,error FROM companies ORDER BY id DESC")]
+    return {
+        "generated_at": now(),
+        "today": dt.date.today().isoformat(),
+        "totals": {
+            "collected": one("SELECT COUNT(*) FROM companies"),
+            "with_email": one("SELECT COUNT(*) FROM companies WHERE email IS NOT NULL"),
+            "sent": one("SELECT COUNT(*) FROM companies WHERE sent_at IS NOT NULL"),
+            "replied": one("SELECT COUNT(*) FROM companies WHERE status IN ('replied','meeting')"),
+            "meeting": one("SELECT COUNT(*) FROM companies WHERE status='meeting'"),
+            "unsubscribed": one("SELECT COUNT(*) FROM unsubscribes"),
+            "ready": by_status.get("ready", 0),
+            "sent_today": one("SELECT COUNT(*) FROM companies WHERE sent_at LIKE ?", dt.date.today().isoformat() + "%"),
+        },
+        "by_status": by_status,
+        "daily": daily,
+        "rows": rows,
+    }
+
+
+def cmd_dashboard(a):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    cfg = {}
+    if os.path.exists(a.config):
+        with open(a.config, encoding="utf-8") as f:
+            cfg = json.load(f)
+    goal = int(cfg.get("goal", 1000))
+    daily_limit = int(cfg.get("daily_limit", 50))
+    with open(os.path.join(HERE, "dashboard.html"), encoding="utf-8") as f:
+        page = f.read().encode()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code, body: bytes, ctype="application/json; charset=utf-8"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/":
+                return self._send(200, page, "text/html; charset=utf-8")
+            if self.path == "/api/data":
+                con = db_connect(a.db)
+                d = dashboard_data(con)
+                con.close()
+                d.update(goal=goal, daily_limit=daily_limit)
+                return self._send(200, json.dumps(d, ensure_ascii=False).encode())
+            self._send(404, b"{}")
+
+        def do_POST(self):
+            # 独自ヘッダー必須 = 他サイトからのブラウザ経由の書き換えを防ぐ
+            if self.path != "/api/status" or self.headers.get("X-Outreach") != "1":
+                return self._send(403, b'{"error":"forbidden"}')
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                cid, status = int(body["id"]), body["status"]
+            except Exception:
+                return self._send(400, b'{"error":"bad request"}')
+            if status not in MANUAL_STATUSES:
+                return self._send(400, b'{"error":"bad status"}')
+            con = db_connect(a.db)
+            row = con.execute("SELECT email FROM companies WHERE id=?", (cid,)).fetchone()
+            if not row:
+                con.close()
+                return self._send(404, b'{"error":"not found"}')
+            replied = now() if status in ("replied", "meeting") else None
+            con.execute("UPDATE companies SET status=?, replied_at=COALESCE(?, replied_at) WHERE id=?", (status, replied, cid))
+            if status == "unsubscribed" and row["email"]:
+                con.execute("INSERT OR IGNORE INTO unsubscribes VALUES(?,?)", (row["email"].lower(), now()))
+            con.commit()
+            con.close()
+            self._send(200, b'{"ok":true}')
+
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
+    url = f"http://127.0.0.1:{a.port}/"
+    print(f"ダッシュボード: {url}  （終了は Ctrl+C）")
+    if not a.no_browser:
+        import webbrowser
+
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description="営業メール一括配信ツール")
@@ -529,6 +635,12 @@ def main():
     p.set_defaults(func=cmd_unsub)
 
     sub.add_parser("status", help="進捗表示").set_defaults(func=cmd_status)
+
+    p = sub.add_parser("dashboard", help="ブラウザで見える化ダッシュボードを開く")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--config", default=DEFAULT_CONFIG)
+    p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(func=cmd_dashboard)
 
     a = ap.parse_args()
     a.func(a)
