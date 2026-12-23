@@ -34,7 +34,22 @@ python3 outreach.py unsub someone@example.co.jp
 python3 outreach.py status
 ```
 
-`send --live` を毎日1回実行すれば（cron等）、`daily_limit` 件ずつ自動で未送信先へ送ります。1000社なら50件/日で約20営業日です。
+## 毎日の自動送信
+
+```bash
+copy secrets.example.json secrets.json     # Mac は cp。送信用の鍵を記入
+py outreach.py schedule on                  # 平日 9:30 に自動送信（Windows タスク スケジューラに登録）
+py outreach.py schedule on --time 08:45 --days mon,wed,fri   # 時刻・曜日を変える
+py outreach.py schedule status              # 次回の実行時刻と send.log の最新部分
+py outreach.py schedule off                 # 停止
+```
+
+- 1日に送るのは `config.json` の `daily_limit` 件まで（手動送信分も含めて数えます）。1000社なら50件/日で約20営業日です
+- 登録前に、設定ファイル・文面・送信用の鍵が揃っているか、サンプルの値が残っていないかを自動チェックします
+- PCの電源が切れていて送れなかった日は、次に起動したときに送信します。PCが起動していないと送信されません
+- 結果は `send.log` に記録され、ダッシュボード上部に最終実行日時とエラーの有無が出ます
+- 送信用の鍵は `secrets.json`（gitignore済み）か環境変数で設定します。自動送信は PowerShell で設定した一時的な環境変数を読めないため、`secrets.json` を使ってください
+- Windows 以外では `schedule on` が crontab に追加する1行を表示します
 
 ## ダッシュボード
 
@@ -67,7 +82,7 @@ python3 outreach.py user list           # 一覧
 
 | provider | 必要な環境変数 | 備考 |
 |---|---|---|
-| `resend` | `RESEND_API_KEY` | 独自ドメインを Resend で認証（SPF/DKIM）しておく。`from_email` はそのドメインのアドレス |
+| `resend` | `RESEND_API_KEY`（secrets.json か環境変数） | 独自ドメインを Resend で認証（SPF/DKIM）しておく。`from_email` はそのドメインのアドレス |
 | `gmail` | `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` | Googleアカウントで2段階認証を有効にしてアプリパスワードを発行 |
 
 ## ステータス

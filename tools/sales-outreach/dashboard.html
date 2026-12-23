@@ -79,7 +79,7 @@ details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary)
 <div class="wrap">
   <header>
     <h1>営業メール ダッシュボード</h1>
-    <div class="muted"><span id="updated">読み込み中…</span>　<span id="who"></span>　<button id="reload">更新</button>
+    <div class="muted"><span id="auto"></span>　<span id="updated">読み込み中…</span>　<span id="who"></span>　<button id="reload">更新</button>
       <form method="post" action="/logout" style="display:inline"><button type="submit">ログアウト</button></form></div>
   </header>
 
@@ -242,6 +242,10 @@ async function load() {
   if (res.status === 401) { location.href = "/login?e=expired"; return; }
   DATA = await res.json();
   $("who").textContent = `${DATA.user} さん`;
+  const au = DATA.auto;
+  $("auto").innerHTML = !au ? "自動送信: まだ実行されていません"
+    : `自動送信: 最終 ${esc(au.started.replace("T", " ").slice(0, 16))}` +
+      (au.errors ? ` <span style="color:var(--critical)" title="${esc(au.last_error)}">⚠ エラー${au.errors}件</span>` : " ✓ 正常");
   $("updated").textContent = `最終更新 ${DATA.generated_at.replace("T", " ")}`;
   const sel = $("fstatus"), cur = sel.value;
   sel.innerHTML = `<option value="">すべてのステータス</option>` + Object.keys(DATA.by_status).map((s) => `<option value="${s}">${(STATUS[s] || { label: s }).label}</option>`).join("");

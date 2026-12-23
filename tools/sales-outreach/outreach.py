@@ -388,8 +388,25 @@ def render(cfg: dict, template_path: str, row: sqlite3.Row) -> tuple[str, str]:
     return subject, body.lstrip("\n").format_map(vars_).rstrip() + footer
 
 
+SECRETS_FILE = os.path.join(HERE, "secrets.json")
+
+
+def secret(name: str) -> str | None:
+    """環境変数 → secrets.json の順に探す（タスク スケジューラからの実行でも読めるように）"""
+    if os.environ.get(name):
+        return os.environ[name]
+    if os.path.exists(SECRETS_FILE):
+        with open(SECRETS_FILE, encoding="utf-8") as f:
+            return (json.load(f).get(name) or "").strip() or None
+    return None
+
+
+def need_secret(name: str, label: str = "") -> str:
+    return secret(name) or sys.exit(f"{name}{label} が未設定です。secrets.json に書くか環境変数で設定してください（README参照）")
+
+
 def send_resend(cfg, to, subject, text):
-    key = os.environ.get("RESEND_API_KEY") or sys.exit("環境変数 RESEND_API_KEY を設定してください")
+    key = need_secret("RESEND_API_KEY")
     s = cfg["sender"]
     unsub = cfg.get("unsubscribe_email") or s["email"]
     payload = {
@@ -410,8 +427,8 @@ def send_resend(cfg, to, subject, text):
 
 
 def send_gmail(cfg, to, subject, text):
-    user = os.environ.get("GMAIL_ADDRESS") or sys.exit("環境変数 GMAIL_ADDRESS を設定してください")
-    pw = os.environ.get("GMAIL_APP_PASSWORD") or sys.exit("環境変数 GMAIL_APP_PASSWORD（アプリパスワード）を設定してください")
+    user = need_secret("GMAIL_ADDRESS")
+    pw = need_secret("GMAIL_APP_PASSWORD", "（アプリパスワード）")
     s = cfg["sender"]
     unsub = cfg.get("unsubscribe_email") or s["email"]
     m = EmailMessage()
@@ -448,7 +465,45 @@ def cmd_preview(a):
         print(f"To: {r['email']}\nSubject: {subject}\n\n{text}\n{'=' * 60}")
 
 
+class _Tee:
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, x):
+        for st in self.streams:
+            try:
+                st.write(x)
+                st.flush()
+            except Exception:
+                pass
+
+    def flush(self):
+        pass
+
+
+LOG_FILE = os.path.join(HERE, "send.log")
+
+
 def cmd_send(a):
+    if a.log:
+        logf = open(LOG_FILE, "a", encoding="utf-8")
+        sys.stdout = sys.stderr = _Tee(sys.__stdout__, logf)
+        print(f"\n===== {now()} 自動送信を開始 =====")
+    try:
+        _send(a)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print(f"エラーで終了: {e.code}")
+        raise
+    except Exception as e:  # noqa: BLE001
+        print(f"予期しないエラー: {e!r}")
+        raise
+    finally:
+        if a.log:
+            print(f"===== {now()} 終了 =====")
+
+
+def _send(a):
     cfg = load_config(a.config)
     con = db_connect(a.db)
     daily = int(cfg.get("daily_limit", 50))
@@ -491,6 +546,140 @@ def cmd_send(a):
         con.commit()
         if i < len(rows):
             time.sleep(random.uniform(lo, hi))
+
+
+# ---------------------------------------------------------------- schedule (毎日の自動送信)
+TASK_NAME = "SalesOutreachDailySend"
+DAY_NAMES = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday", "fri": "Friday", "sat": "Saturday", "sun": "Sunday"}
+
+
+def task_xml(python: str, script: str, at: str, days: list[str]) -> str:
+    from xml.sax.saxutils import escape
+
+    start = f"{dt.date.today().isoformat()}T{at}:00"
+    day_xml = "".join(f"<{DAY_NAMES[d]} />" for d in days)
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>営業メールの毎日自動送信（outreach.py send --live）</Description></RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>{start}</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek><DaysOfWeek>{day_xml}</DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <ExecutionTimeLimit>PT8H</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(python)}</Command>
+      <Arguments>"{escape(script)}" send --live --log</Arguments>
+      <WorkingDirectory>{escape(HERE)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def preflight(a) -> list[str]:
+    """自動送信を登録する前に、送信に必要なものが揃っているか確認する"""
+    problems = []
+    if not os.path.exists(DEFAULT_CONFIG):
+        problems.append("config.json がありません")
+        return problems
+    with open(DEFAULT_CONFIG, encoding="utf-8") as f:
+        cfg = json.load(f)
+    s = cfg.get("sender", {})
+    miss = [k for k in ("company", "name", "email", "address", "phone") if not s.get(k)]
+    if miss:
+        problems.append(f"config.json の sender に未記入があります: {miss}")
+    if "your-domain" in json.dumps(cfg) or "サンプル" in json.dumps(cfg, ensure_ascii=False):
+        problems.append("config.json にサンプルの値が残っています（your-domain・株式会社サンプル等）")
+    if not os.path.exists(os.path.join(HERE, "template.txt")):
+        problems.append("template.txt がありません")
+    elif "（ここに" in open(os.path.join(HERE, "template.txt"), encoding="utf-8").read():
+        problems.append("template.txt にサンプルの文言（「（ここに…」）が残っています")
+    keys = ["RESEND_API_KEY"] if cfg.get("provider", "resend") == "resend" else ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"]
+    for k in keys:
+        if not secret(k):
+            problems.append(f"{k} が未設定です（secrets.json に書いてください）")
+    return problems
+
+
+def cmd_schedule(a):
+    import subprocess
+
+    script = os.path.abspath(__file__)
+    is_win = sys.platform.startswith("win")
+
+    if a.action == "status":
+        if is_win:
+            r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/V", "/FO", "LIST"], capture_output=True, text=True)
+            if r.returncode != 0:
+                print("自動送信は登録されていません")
+            else:
+                keep = ("次回の実行時刻", "前回の実行時刻", "前回の結果", "状態", "Next Run Time", "Last Run Time", "Last Result", "Status")
+                print("\n".join(l for l in r.stdout.splitlines() if l.strip().startswith(keep)))
+        else:
+            print("Windows 以外では crontab -l で確認してください")
+        if os.path.exists(LOG_FILE):
+            with open(LOG_FILE, encoding="utf-8") as f:
+                tail = f.readlines()[-15:]
+            print("\n--- send.log（最新15行）---\n" + "".join(tail))
+        return
+
+    if a.action == "off":
+        if is_win:
+            r = subprocess.run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], capture_output=True, text=True)
+            print("自動送信を停止しました" if r.returncode == 0 else "自動送信は登録されていません")
+        else:
+            print("crontab -e で outreach.py の行を削除してください")
+        return
+
+    # on
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", a.time):
+        sys.exit("--time は 09:30 のように HH:MM で指定してください")
+    days = [d.strip().lower() for d in a.days.split(",")]
+    if any(d not in DAY_NAMES for d in days):
+        sys.exit("--days は mon,tue,wed,thu,fri のように指定してください")
+    problems = preflight(a)
+    if problems:
+        print("自動送信を登録する前に、次を直してください:")
+        print("\n".join(f"  - {p}" for p in problems))
+        sys.exit(1)
+
+    day_jp = "・".join("月火水木金土日"[list(DAY_NAMES).index(d)] for d in days)
+    if is_win:
+        import tempfile
+
+        # python.exe ではなく pythonw.exe を使い、実行時に黒い画面を出さない
+        py = sys.executable
+        pyw = os.path.join(os.path.dirname(py), "pythonw.exe")
+        py = pyw if os.path.exists(pyw) else py
+        fd, path = tempfile.mkstemp(suffix=".xml")
+        os.close(fd)
+        with open(path, "w", encoding="utf-16") as f:
+            f.write(task_xml(py, script, a.time, days))
+        r = subprocess.run(["schtasks", "/Create", "/TN", TASK_NAME, "/XML", path, "/F"], capture_output=True, text=True)
+        os.remove(path)
+        if r.returncode != 0:
+            sys.exit("登録に失敗しました: " + (r.stderr or r.stdout).strip())
+        print(f"自動送信を登録しました: 毎週 {day_jp} の {a.time} に送信します（1日の上限は config.json の daily_limit）")
+        print("PCの電源が切れていた場合は、次に起動したときに送信します。結果は send.log に記録されます。")
+        print("状態の確認: py outreach.py schedule status ／ 停止: py outreach.py schedule off")
+    else:
+        hh, mm = a.time.split(":")
+        dow = ",".join(str((list(DAY_NAMES).index(d) + 1) % 7) for d in days)
+        print("Windows 以外では、crontab -e で次の1行を追加してください:")
+        print(f'{mm} {hh} * * {dow} cd "{HERE}" && "{sys.executable}" "{script}" send --live --log')
 
 
 # ---------------------------------------------------------------- users / auth
@@ -563,6 +752,21 @@ def cmd_user(a):
 MANUAL_STATUSES = {"ready", "replied", "meeting", "unsubscribed", "excluded"}
 
 
+def last_auto_run() -> dict | None:
+    """send.log から最後の自動送信の開始時刻と、エラーがあったかを読む"""
+    path = os.path.join(HERE, "send.log")
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()[-400:]
+    starts = [i for i, l in enumerate(lines) if "自動送信を開始" in l]
+    if not starts:
+        return None
+    block = lines[starts[-1]:]
+    errs = [l.strip() for l in block if ("失敗" in l or "エラー" in l or "中断" in l)]
+    return {"started": block[0].strip("= \n").replace(" 自動送信を開始", ""), "errors": len(errs), "last_error": errs[-1] if errs else ""}
+
+
 def dashboard_data(con) -> dict:
     by_status = {r["status"]: r["c"] for r in con.execute("SELECT status, COUNT(*) c FROM companies GROUP BY status")}
     one = lambda q, *a: con.execute(q, a).fetchone()[0]  # noqa: E731
@@ -585,6 +789,7 @@ def dashboard_data(con) -> dict:
             "sent_today": one("SELECT COUNT(*) FROM companies WHERE sent_at LIKE ?", dt.date.today().isoformat() + "%"),
         },
         "by_status": by_status,
+        "auto": last_auto_run(),
         "daily": daily,
         "rows": rows,
     }
@@ -775,6 +980,7 @@ def main():
             p.add_argument("--live", action="store_true", help="実際に送信する")
             p.add_argument("--limit", type=int, default=0, help="今回の最大送信数")
             p.add_argument("--test-to", help="営業先ではなくこのアドレスに最大3通送る（送信済みにしない）")
+            p.add_argument("--log", action="store_true", help="結果を send.log にも書く（自動送信用）")
         p.set_defaults(func=fn)
 
     p = sub.add_parser("unsub", help="配信停止を登録")
@@ -789,6 +995,12 @@ def main():
     p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(func=cmd_dashboard)
+
+    p = sub.add_parser("schedule", help="毎日の自動送信を登録・確認・停止")
+    p.add_argument("action", choices=["on", "off", "status"])
+    p.add_argument("--time", default="09:30", help="送信開始時刻 HH:MM（既定 09:30）")
+    p.add_argument("--days", default="mon,tue,wed,thu,fri", help="曜日（既定は平日）")
+    p.set_defaults(func=cmd_schedule)
 
     p = sub.add_parser("user", help="ダッシュボードのログインユーザー管理")
     p.add_argument("action", choices=["add", "passwd", "remove", "list"])
