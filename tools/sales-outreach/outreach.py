@@ -267,6 +267,27 @@ def read_lines(path: str) -> list[str]:
         return [l.strip() for l in f if l.strip() and not l.startswith("#")]
 
 
+# 一覧ページから集めるときに除外する（SNS・予約サイト・口コミサイト・地図・行政など、営業先の自社サイトではないもの）
+_EXCLUDE_LABELS = (
+    "facebook twitter x instagram youtube tiktok line google yahoo apple microsoft "
+    "jalan rakuten ikyu jtb knt nta rurubu booking expedia agoda trip tripadvisor hotels airbnb yukoyuko relux rlx "
+    "tabelog hotpepper gnavi retty navitime mapple jorudan wikipedia amazon note ameblo hatena wordpress"
+).split()
+
+
+class _Excluder:
+    def search(self, host: str) -> bool:
+        parts = host.lower().split(".")
+        if host.endswith((".go.jp", ".lg.jp")) or host in ("lin.ee", "goo.gl", "bit.ly"):
+            return True
+        if any(p in ("pref", "city", "town", "vill") for p in parts[:-2]):  # www.pref.kyoto.jp 等
+            return True
+        return any(p in _EXCLUDE_LABELS for p in parts[:-1])
+
+
+EXCLUDE_HOSTS = _Excluder()
+
+
 def cmd_harvest(a):
     out_hosts: dict[str, str] = {}
     for listing in read_lines(a.listing_file) if os.path.exists(a.listing_file) else [a.listing_file]:
@@ -280,7 +301,7 @@ def cmd_harvest(a):
             if not full.startswith("http"):
                 continue
             h = host_of(full)
-            if h and h != lh and not re.search(r"(facebook|twitter|x\.com|instagram|youtube|line\.me|google|yahoo|apple)", h):
+            if h and h != lh and not EXCLUDE_HOSTS.search(h):
                 out_hosts.setdefault(h, site_root(full))
         time.sleep(a.delay)
     with open(a.out, "a", encoding="utf-8") as f:
