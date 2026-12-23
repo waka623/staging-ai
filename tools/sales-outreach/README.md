@@ -7,7 +7,7 @@
 ```bash
 cd tools/sales-outreach
 cp config.example.json config.json      # 送信者情報を記入
-cp template.example.txt template.txt    # 文面を記入
+cp template.example.txt template.txt    # 文面を記入（教育業向けは template.education.example.txt）
 
 # 1. リストを作る（どちらか、または両方）
 python3 outreach.py harvest "https://業界団体の会員一覧ページ"   # → urls.txt に各社URLを追記
@@ -21,6 +21,7 @@ python3 outreach.py export --out companies.csv
 
 # 4. 文面確認 → ドライラン → 本番
 python3 outreach.py preview
+python3 outreach.py preview --template template_education.txt   # 別の文面で確認する場合
 python3 outreach.py send                          # ドライラン（何も送らない）
 python3 outreach.py send --test-to 自分@example.com  # 自分宛てに最大3通だけ実送信
 python3 outreach.py send --live
