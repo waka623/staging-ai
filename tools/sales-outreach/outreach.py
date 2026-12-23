@@ -271,8 +271,20 @@ def read_lines(path: str) -> list[str]:
 _EXCLUDE_LABELS = (
     "facebook twitter x instagram youtube tiktok line google yahoo apple microsoft "
     "jalan rakuten ikyu jtb knt nta rurubu booking expedia agoda trip tripadvisor hotels airbnb yukoyuko relux rlx "
-    "tabelog hotpepper gnavi retty navitime mapple jorudan wikipedia amazon note ameblo hatena wordpress"
+    "tabelog hotpepper gnavi retty navitime mapple jorudan wikipedia amazon note ameblo hatena wordpress "
+    # 宿泊・飲食の予約システム（宿の自社サイトではない）
+    "489ban 489pro hotel-story reservation tl-lincoln rsv yoyaku reserve booking-engine directin "
+    "jhpds ikyu-resv rwiths 3top489 ebica tablecheck toreta airreserve coubic"
 ).split()
+
+_SLD = {"co", "or", "ne", "gr", "ac", "ed", "go", "lg", "ad"}
+
+
+def base_domain(host: str) -> str:
+    """example.co.jp / example.com のような登録ドメイン部分（en.example.co.jp → example.co.jp）"""
+    parts = host.lower().split(".")
+    n = 3 if len(parts) >= 3 and parts[-1] == "jp" and parts[-2] in _SLD else 2
+    return ".".join(parts[-n:])
 
 
 class _Excluder:
@@ -301,7 +313,7 @@ def cmd_harvest(a):
             if not full.startswith("http"):
                 continue
             h = host_of(full)
-            if h and h != lh and not EXCLUDE_HOSTS.search(h):
+            if h and base_domain(h) != base_domain(lh) and not EXCLUDE_HOSTS.search(h):
                 out_hosts.setdefault(h, site_root(full))
         time.sleep(a.delay)
     with open(a.out, "a", encoding="utf-8") as f:
