@@ -375,6 +375,15 @@ def cmd_collect(a):
         con.commit()
         print(f"[{i}/{len(todo)}] {r['status']:9} {r.get('email') or '-':35} {r.get('name') or ''}  {r['url']}")
         time.sleep(a.delay)
+    # 別々のサイトで同じアドレスが見つかった場合は、宿ではなくサイト制作会社などの連絡先の可能性が高いので除外する
+    shared = [r[0] for r in con.execute(
+        "SELECT email FROM companies WHERE email IS NOT NULL GROUP BY email HAVING COUNT(DISTINCT url) > 1")]
+    for em in shared:
+        n = con.execute("UPDATE companies SET status='excluded', note='複数のサイトで同じアドレス（制作会社などの可能性）' "
+                        "WHERE email=? AND status='ready'", (em,)).rowcount
+        if n:
+            print(f"除外: {em} は {n} サイトで共通のアドレスのため送信対象から外しました")
+    con.commit()
 
 
 def cmd_import(a):
