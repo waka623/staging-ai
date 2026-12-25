@@ -436,8 +436,11 @@ def cmd_status(a):
 def load_config(path: str) -> dict:
     if not os.path.exists(path):
         sys.exit(f"{path} がありません。config.example.json をコピーして作成してください。")
-    with open(path, encoding="utf-8") as f:
-        cfg = json.load(f)
+    with open(path, encoding="utf-8-sig") as f:
+        try:
+            cfg = json.load(f)
+        except json.JSONDecodeError as e:
+            sys.exit(f"{path} の {e.lineno} 行目の書き方に誤りがあります（\" や , の抜け・全角記号など）: {e.msg}")
     s = cfg["sender"]
     missing = [k for k in ("name", "email", "address", "phone") if not s.get(k)]
     if missing:
