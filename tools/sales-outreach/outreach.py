@@ -439,10 +439,15 @@ def load_config(path: str) -> dict:
     with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
     s = cfg["sender"]
-    missing = [k for k in ("company", "name", "email", "address", "phone") if not s.get(k)]
+    missing = [k for k in ("name", "email", "address", "phone") if not s.get(k)]
     if missing:
         sys.exit(f"config.json の sender に必須項目がありません: {missing}（特定電子メール法の表示義務のため）")
     return cfg
+
+
+def sender_label(s: dict) -> str:
+    """差出人の表記。会社名（屋号）があれば「会社名 氏名」、なければ氏名だけ"""
+    return f"{s['company']} {s['name']}" if s.get("company") else s["name"]
 
 
 def render(cfg: dict, template_path: str, row: sqlite3.Row) -> tuple[str, str]:
@@ -453,11 +458,13 @@ def render(cfg: dict, template_path: str, row: sqlite3.Row) -> tuple[str, str]:
         sys.exit("テンプレートの1行目は 'Subject: 件名' にしてください")
     s = cfg["sender"]
     vars_ = defaultdict(str, {**{f"sender_{k}": v for k, v in s.items()}, "company": row["name"] or "ご担当者", "url": row["url"]})
+    # {sender_intro}: 「会社名の氏名」、会社名（屋号）がなければ「氏名」
+    vars_["sender_intro"] = f"{s['company']}の{s['name']}" if s.get("company") else s["name"]
     subject = first[8:].strip().format_map(vars_)
     unsub = cfg.get("unsubscribe_email") or s["email"]
     footer = (
         "\n\n――――――――――――――――――――\n"
-        f"{s['company']}　{s['name']}\n{s['address']}\nTEL: {s['phone']}\nMail: {s['email']}\n"
+        f"{s['company'] + '　' if s.get('company') else ''}{s['name']}\n{s['address']}\nTEL: {s['phone']}\nMail: {s['email']}\n"
         f"{s.get('website', '')}\n"
         "――――――――――――――――――――\n"
         "今後このようなご案内が不要な場合は、お手数ですが本メールに「配信停止」とご返信いただくか、\n"
@@ -488,7 +495,7 @@ def send_resend(cfg, to, subject, text):
     s = cfg["sender"]
     unsub = cfg.get("unsubscribe_email") or s["email"]
     payload = {
-        "from": formataddr((f"{s['company']} {s['name']}", cfg.get("from_email") or s["email"])),
+        "from": formataddr((sender_label(s), cfg.get("from_email") or s["email"])),
         "to": [to],
         "reply_to": s["email"],
         "subject": subject,
@@ -510,7 +517,7 @@ def send_gmail(cfg, to, subject, text):
     s = cfg["sender"]
     unsub = cfg.get("unsubscribe_email") or s["email"]
     m = EmailMessage()
-    m["From"] = formataddr((f"{s['company']} {s['name']}", user))
+    m["From"] = formataddr((sender_label(s), user))
     m["To"] = to
     m["Reply-To"] = s["email"]
     m["Subject"] = subject
@@ -676,11 +683,11 @@ def preflight(a) -> list[str]:
     with open(DEFAULT_CONFIG, encoding="utf-8") as f:
         cfg = json.load(f)
     s = cfg.get("sender", {})
-    miss = [k for k in ("company", "name", "email", "address", "phone") if not s.get(k)]
+    miss = [k for k in ("name", "email", "address", "phone") if not s.get(k)]
     if miss:
         problems.append(f"config.json の sender に未記入があります: {miss}")
-    if "your-domain" in json.dumps(cfg) or "サンプル" in json.dumps(cfg, ensure_ascii=False):
-        problems.append("config.json にサンプルの値が残っています（your-domain・株式会社サンプル等）")
+    if "your-domain" in json.dumps(cfg) or any(w in json.dumps(cfg, ensure_ascii=False) for w in ("サンプル", "山田 太郎", "000-0000")):
+        problems.append("config.json にサンプルの値が残っています（your-domain・株式会社サンプル・山田 太郎 等）")
     if not os.path.exists(os.path.join(HERE, "template.txt")):
         problems.append("template.txt がありません")
     elif "（ここに" in open(os.path.join(HERE, "template.txt"), encoding="utf-8").read():

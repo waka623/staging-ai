@@ -2,7 +2,7 @@ Subject: {company} ご担当者様｜Instagramで来店・予約を増やしま�
 {company}
 ご担当者様
 
-突然のご連絡失礼いたします。{sender_company}の{sender_name}と申します。
+突然のご連絡失礼いたします。{sender_intro}と申します。
 関西・北陸エリアで、Instagramを中心とした集客のご支援をしております。
 
 御社のウェブサイト（{url}）を拝見し、ご連絡いたしました。
