@@ -1,0 +1,16 @@
+{
+  "provider": "resend",
+  "from_email": "sales@your-domain.jp",
+  "unsubscribe_email": "unsubscribe@your-domain.jp",
+  "goal": 1000,
+  "daily_limit": 50,
+  "interval_seconds": [30, 90],
+  "sender": {
+    "company": "株式会社サンプル",
+    "name": "山田 太郎",
+    "email": "sales@your-domain.jp",
+    "address": "〒000-0000 東京都○○区○○ 1-2-3",
+    "phone": "03-0000-0000",
+    "website": "https://your-domain.jp"
+  }
+}

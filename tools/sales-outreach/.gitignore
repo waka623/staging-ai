@@ -1,0 +1,8 @@
+config.json
+template.txt
+*.db
+urls.txt
+companies.csv
+__pycache__/
+secrets.json
+send.log
