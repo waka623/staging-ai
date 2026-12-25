@@ -528,7 +528,13 @@ def send_gmail(cfg, to, subject, text):
     m["List-Unsubscribe"] = f"<mailto:{unsub}?subject=unsubscribe>"
     m.set_content(text)
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as smtp:
-        smtp.login(user, pw)
+        smtp.ehlo()
+        # AUTH PLAIN だと誤ったパスワードで接続が切れるだけのことがあるため、LOGIN でエラー内容を受け取る
+        smtp.esmtp_features["auth"] = "LOGIN"
+        try:
+            smtp.login(user, pw)
+        except smtplib.SMTPAuthenticationError:
+            sys.exit("Gmail にログインできません。GMAIL_ADDRESS と、そのアカウントで発行したアプリパスワード（英小文字16文字）を確認してください。")
         smtp.send_message(m)
 
 
