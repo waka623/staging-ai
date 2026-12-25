@@ -36,6 +36,21 @@ python3 outreach.py unsub someone@example.co.jp
 python3 outreach.py status
 ```
 
+## 宛先ごとの書き分け
+
+`collect` は、メールアドレスと一緒に、宿のサイトから **都道府県** と **特徴**（露天風呂付きの客室、カニ料理、但馬牛の料理など）を読み取ります。
+以前に集めた宛先は、`py outreach.py enrich` で読み取れます。
+
+テンプレートで使える差し込み:
+
+| 差し込み | 入る内容 |
+|---|---|
+| `{region_message}` | 北陸の宿・関西の宿・不明で変わる一文（config.json の `region_messages` で書き換え可） |
+| `{highlight}` | 「中でも〇〇や〇〇は、写真や動画で伝えることで…」。特徴が読み取れない宛先では、この行ごと消えます |
+| `{region}` | 都道府県名（例: 石川県） |
+
+特徴は、サイト内に2回以上出てくる言葉だけを使います。読み取りが間違うこともあるので、`py outreach.py preview -n 20` で確認してから送ってください。
+
 ## 毎日の自動送信
 
 ```bash

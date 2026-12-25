@@ -8,6 +8,7 @@
   export    収集結果をCSVに書き出す（確認・手修正用）
   preview   送信される文面を確認する
   send      メールを送信する（--live を付けない限り送信しない）
+  enrich    収集済みの宛先サイトから、文面の書き分けに使う特徴（地域・温泉・料理など）を読み取る
   unsub     配信停止アドレスを登録する
   status    進捗を表示する
 """
@@ -86,6 +87,9 @@ def db_connect(path: str) -> sqlite3.Connection:
     cols = {r[1] for r in con.execute("PRAGMA table_info(companies)")}
     if "replied_at" not in cols:
         con.execute("ALTER TABLE companies ADD COLUMN replied_at TEXT")
+    for c in ("region", "features"):
+        if c not in cols:
+            con.execute(f"ALTER TABLE companies ADD COLUMN {c} TEXT")
     return con
 
 
@@ -239,7 +243,8 @@ def crawl_site(url: str, max_pages: int, delay: float) -> dict:
         if PAGE_HINTS.search(href) or PAGE_HINTS.search(text):
             seen.add(full)
             candidates.append(full)
-    for link in candidates[: max_pages - 1]:
+    feature_links = feature_pages(root, top, seen, 2)
+    for link in candidates[: max_pages - 1] + feature_links:
         if not allowed(link):
             continue
         time.sleep(delay)
@@ -247,7 +252,8 @@ def crawl_site(url: str, max_pages: int, delay: float) -> dict:
         if b:
             pages.append(parse(b))
 
-    all_text = "\n".join("".join(p.text) for p in pages)
+    all_text = page_text(pages)
+    extra = {"region": detect_region(all_text), "features": ",".join(detect_features(all_text))}
     if REFUSAL_RE.search(all_text):
         m = REFUSAL_RE.search(all_text)
         return {"url": root, "name": name, "status": "skipped", "note": f"受信拒否の表示あり: {m.group(0)[:60]}"}
@@ -258,7 +264,90 @@ def crawl_site(url: str, max_pages: int, delay: float) -> dict:
         has_form = any(p.forms for p in pages[1:])
         return {"url": root, "name": name, "status": "no_email", "note": "問い合わせフォームのみ" if has_form else "メール記載なし"}
     others = sorted(emails - {email})
-    return {"url": root, "name": name, "email": email, "status": "ready", "note": ("他候補: " + ", ".join(others[:3])) if others else ""}
+    return {"url": root, "name": name, "email": email, "status": "ready",
+            "note": ("他候補: " + ", ".join(others[:3])) if others else "", **extra}
+
+
+def feature_pages(root: str, top, seen: set, n: int) -> list[str]:
+    out = []
+    for href, text in top.links:
+        full = urllib.parse.urljoin(root, href).split("#")[0]
+        if host_of(full) != host_of(root) or full in seen:
+            continue
+        if FEATURE_HINTS.search(href) or FEATURE_HINTS.search(text):
+            seen.add(full)
+            out.append(full)
+        if len(out) >= n:
+            break
+    return out
+
+
+# ---------------------------------------------------------------- personalization
+# 文面の書き分けに使う、サイト本文から読み取る特徴。左がサイト上の表現、右が文面での言い方
+PREFS = {
+    "北陸": ["福井県", "石川県", "富山県", "新潟県"],
+    "関西": ["京都府", "兵庫県", "大阪府", "滋賀県", "奈良県", "和歌山県"],
+}
+PREF_NAMES = [p for v in PREFS.values() for p in v]
+FEATURES = [
+    (r"客室露天|露天風呂付き?(?:客室|の客室|和室|特別室)", "露天風呂付きの客室"),
+    (r"貸切(?:風呂|露天|湯)|貸し切り(?:風呂|露天)|家族風呂", "貸切風呂"),
+    (r"源泉(?:かけ|掛け?)流し|かけ流し|掛け流し", "源泉かけ流しの温泉"),
+    (r"露天風呂", "露天風呂"),
+    (r"越前がに|越前ガニ|松葉がに|松葉ガニ|香箱|せいこがに|ズワイ|蟹|カニ料理|かに料理", "カニ料理"),
+    (r"但馬牛|能登牛|若狭牛|神戸牛|近江牛|黒毛和牛", "{m}の料理"),
+    (r"のどぐろ|甘エビ|甘えび|白えび|ブリ|寒ぶり|海の幸|海鮮|地魚", "地元の海の幸"),
+    (r"懐石|会席", "会席料理"),
+    (r"地酒", "地酒"),
+    (r"庭園|日本庭園", "庭園"),
+    (r"日本海を望|海を望|オーシャンビュー|海一望|絶景|眺望", "客室からの眺め"),
+    (r"創業|老舗|開湯", "歴史ある佇まい"),
+    (r"ペットと|ペット同伴|愛犬", "ペットと泊まれるお部屋"),
+]
+# 特徴を探すために、トップページ以外に開くページ
+FEATURE_HINTS = re.compile(r"room|guest|spa|onsen|bath|cuisine|dining|food|meal|about|concept|客室|部屋|温泉|お風呂|浴場|料理|お食事|ご夕食|宿について|館内", re.I)
+
+# {region_message} に入る文。config.json の "region_messages" で書き換えられる
+REGION_MESSAGES = {
+    "北陸": "育ててもらった北陸に、マーケティングの力で恩返しをしたい。\nその思いから、地域の宿や店舗の魅力を広く伝える活動をしております。",
+    "関西": "現在は大阪を拠点に、生まれ育った北陸とともに、\n関西の地域にもマーケティングの力で貢献したいと考えております。",
+    "": "生まれ育った北陸と、現在拠点としている関西の地域に、\nマーケティングの力で貢献したいと考えております。",
+}
+# {highlight} に入る文。{a} {b} に特徴が入る
+HIGHLIGHT_2 = "中でも{a}や{b}は、写真や動画で伝えることで、より多くの方に魅力が届くと感じております。"
+HIGHLIGHT_1 = "中でも{a}は、写真や動画で伝えることで、より多くの方に魅力が届くと感じております。"
+
+
+def detect_region(text: str) -> str:
+    counts = {p: text.count(p) for p in PREF_NAMES}
+    best = max(counts, key=counts.get)
+    if not counts[best]:
+        return ""
+    return best
+
+
+def region_group(pref: str) -> str:
+    return next((g for g, ps in PREFS.items() if pref in ps), "")
+
+
+def detect_features(text: str, top: int = 3) -> list[str]:
+    """2回以上出てくる特徴を、多い順に返す（1回だけのものは、関係ない記載の可能性があるので使わない）"""
+    found = []
+    for pat, label in FEATURES:
+        hits = re.findall(pat, text)
+        if "{m}" in label and hits:
+            label = label.format(m=max(set(hits), key=hits.count))  # 例: 但馬牛の料理
+        if len(hits) >= 2 and label not in [l for _, l in found]:
+            found.append((len(hits), label))
+    labels = [l for _, l in sorted(found, key=lambda x: -x[0])]
+    # 「露天風呂付きの客室」があれば、ただの「露天風呂」は重ねて言わない
+    if "露天風呂付きの客室" in labels and "露天風呂" in labels:
+        labels.remove("露天風呂")
+    return labels[:top]
+
+
+def page_text(pages) -> str:
+    return "\n".join("".join(p.text) for p in pages)
 
 
 # ---------------------------------------------------------------- commands
@@ -367,10 +456,12 @@ def cmd_collect(a):
     for i, u in enumerate(todo, 1):
         r = crawl_site(u, a.max_pages, a.delay)
         con.execute(
-            """INSERT INTO companies(name,url,email,status,note,source,collected_at) VALUES(?,?,?,?,?,'crawl',?)
+            """INSERT INTO companies(name,url,email,status,note,source,collected_at,region,features)
+               VALUES(?,?,?,?,?,'crawl',?,?,?)
                ON CONFLICT(url) DO UPDATE SET name=excluded.name,email=excluded.email,status=excluded.status,
-               note=excluded.note,collected_at=excluded.collected_at WHERE companies.status NOT IN ('sent','unsubscribed')""",
-            (r.get("name"), r["url"], r.get("email"), r["status"], r.get("note"), now()),
+               note=excluded.note,collected_at=excluded.collected_at,region=excluded.region,features=excluded.features
+               WHERE companies.status NOT IN ('sent','unsubscribed')""",
+            (r.get("name"), r["url"], r.get("email"), r["status"], r.get("note"), now(), r.get("region"), r.get("features")),
         )
         con.commit()
         print(f"[{i}/{len(todo)}] {r['status']:9} {r.get('email') or '-':35} {r.get('name') or ''}  {r['url']}")
@@ -384,6 +475,33 @@ def cmd_collect(a):
         if n:
             print(f"除外: {em} は {n} サイトで共通のアドレスのため送信対象から外しました")
     con.commit()
+
+
+def cmd_enrich(a):
+    """収集済みの宛先（送信前）のサイトを開き直して、地域と特徴だけを読み取る"""
+    con = db_connect(a.db)
+    q = "SELECT id,url,name FROM companies WHERE status='ready'" + ("" if a.refresh else " AND features IS NULL")
+    rows = con.execute(q).fetchall()
+    print(f"{len(rows)} 件のサイトから特徴を読み取ります")
+    for i, r in enumerate(rows, 1):
+        root = site_root(r["url"])
+        body = fetch(root)
+        if body is None:
+            print(f"[{i}/{len(rows)}] 接続できません  {root}")
+            continue
+        top = parse(body)
+        pages = [top]
+        for link in feature_pages(root, top, {root}, a.max_pages - 1):
+            time.sleep(a.delay)
+            b = fetch(link)
+            if b:
+                pages.append(parse(b))
+        text = page_text(pages)
+        region, feats = detect_region(text), detect_features(text)
+        con.execute("UPDATE companies SET region=?, features=? WHERE id=?", (region, ",".join(feats), r["id"]))
+        con.commit()
+        print(f"[{i}/{len(rows)}] {region or '地域不明':5} {'・'.join(feats) or '特徴なし':30} {r['name'] or ''}")
+        time.sleep(a.delay)
 
 
 def cmd_import(a):
@@ -463,6 +581,15 @@ def render(cfg: dict, template_path: str, row: sqlite3.Row) -> tuple[str, str]:
     vars_ = defaultdict(str, {**{f"sender_{k}": v for k, v in s.items()}, "company": row["name"] or "ご担当者", "url": row["url"]})
     # {sender_intro}: 「会社名の氏名」、会社名（屋号）がなければ「氏名」
     vars_["sender_intro"] = f"{s['company']}の{s['name']}" if s.get("company") else s["name"]
+    # 宛先ごとの書き分け（enrich / collect で読み取った地域と特徴を使う）
+    keys = row.keys()
+    pref = (row["region"] if "region" in keys else "") or ""
+    feats = [f for f in ((row["features"] if "features" in keys else "") or "").split(",") if f]
+    msgs = {**REGION_MESSAGES, **cfg.get("region_messages", {})}
+    vars_["region"] = pref
+    vars_["region_message"] = msgs.get(region_group(pref), msgs[""])
+    vars_["highlight"] = (HIGHLIGHT_2.format(a=feats[0], b=feats[1]) if len(feats) >= 2
+                          else HIGHLIGHT_1.format(a=feats[0]) if feats else "")
     subject = first[8:].strip().format_map(vars_)
     unsub = cfg.get("unsubscribe_email") or s["email"]
     footer = (
@@ -473,7 +600,9 @@ def render(cfg: dict, template_path: str, row: sqlite3.Row) -> tuple[str, str]:
         "今後このようなご案内が不要な場合は、お手数ですが本メールに「配信停止」とご返信いただくか、\n"
         f"{unsub} までご連絡ください。以後お送りいたしません。\n"
     )
-    return subject, body.lstrip("\n").format_map(vars_).rstrip() + footer
+    text = body.lstrip("\n").format_map(vars_)
+    text = re.sub(r"\n{3,}", "\n\n", text)  # 空になった差し込み行を詰める
+    return subject, text.rstrip() + footer
 
 
 SECRETS_FILE = os.path.join(HERE, "secrets.json")
@@ -556,7 +685,8 @@ def cmd_preview(a):
         print("送信可能な宛先がありません（status=ready のものが対象です）")
     for r in rows:
         subject, text = render(cfg, a.template, r)
-        print(f"To: {r['email']}\nSubject: {subject}\n\n{text}\n{'=' * 60}")
+        info = f"（地域: {r['region'] or '不明'} / 特徴: {(r['features'] or 'なし').replace(',', '・')}）"
+        print(f"To: {r['email']}  {info}\nSubject: {subject}\n\n{text}\n{'=' * 60}")
 
 
 class _Tee:
@@ -1056,6 +1186,12 @@ def main():
     p.add_argument("--delay", type=float, default=1.5, help="リクエスト間隔（秒）")
     p.add_argument("--refresh", action="store_true", help="収集済みサイトも再巡回")
     p.set_defaults(func=cmd_collect)
+
+    p = sub.add_parser("enrich", help="宛先サイトから文面の書き分け用の特徴を読み取る")
+    p.add_argument("--max-pages", type=int, default=3)
+    p.add_argument("--delay", type=float, default=1.5)
+    p.add_argument("--refresh", action="store_true", help="読み取り済みの宛先も読み直す")
+    p.set_defaults(func=cmd_enrich)
 
     p = sub.add_parser("import", help="CSV(name,url,email)を取り込む")
     p.add_argument("csv_file")
