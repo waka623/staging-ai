@@ -51,7 +51,8 @@ PAGE_HINTS = re.compile(
     r"お問い?合わ?せ|会社概要|会社案内|企業情報|会社情報|アクセス|店舗情報",
     re.I,
 )
-BAD_EMAIL_PARTS = ("example.", "sentry", "wixpress", "noreply", "no-reply", "@2x", ".png", ".jpg", ".gif", ".webp", ".svg")
+# ホームページ作成サービスのひな形に入っている見本のアドレスなど（宿の本物の連絡先ではない）
+BAD_EMAIL_PARTS = ("example.", "@mysite.com", "@domain.com", "@yourdomain", "@email.com", "@sample.", "sentry", "wixpress", "noreply", "no-reply", "@2x", ".png", ".jpg", ".gif", ".webp", ".svg")
 PREFERRED_LOCAL = ("info", "contact", "sales", "eigyo", "office", "support", "toiawase", "inquiry")
 
 
@@ -296,12 +297,12 @@ FEATURES = [
     (r"露天風呂", "露天風呂"),
     (r"越前がに|越前ガニ|松葉がに|松葉ガニ|香箱|せいこがに|ズワイ|蟹|カニ料理|かに料理", "カニ料理"),
     (r"但馬牛|能登牛|若狭牛|神戸牛|近江牛|黒毛和牛", "{m}の料理"),
-    (r"のどぐろ|甘エビ|甘えび|白えび|ブリ|寒ぶり|海の幸|海鮮|地魚", "地元の海の幸"),
+    (r"のどぐろ|甘エビ|甘えび|白えび|白エビ|寒ぶり|寒ブリ|天然ぶり|海の幸|海鮮|地魚", "地元の海の幸"),
     (r"懐石|会席", "会席料理"),
     (r"地酒", "地酒"),
     (r"庭園|日本庭園", "庭園"),
     (r"日本海を望|海を望|オーシャンビュー|海一望|絶景|眺望", "客室からの眺め"),
-    (r"創業|老舗|開湯", "歴史ある佇まい"),
+    (r"創業(?:\s*(?:明治|大正|昭和|江戸|寛|天|文|元|慶)|\s*\d{4}|\s*[一二三四五六七八九十百]+(?:年|余年))|老舗旅館|老舗の宿|歴史ある宿|国の登録有形文化財", "歴史ある佇まい"),
     (r"ペットと|ペット同伴|愛犬", "ペットと泊まれるお部屋"),
 ]
 # 特徴を探すために、トップページ以外に開くページ
@@ -316,6 +317,23 @@ REGION_MESSAGES = {
 # {highlight} に入る文。{a} {b} に特徴が入る
 HIGHLIGHT_2 = "中でも{a}や{b}は、写真や動画で伝えることで、より多くの方に魅力が届くと感じております。"
 HIGHLIGHT_1 = "中でも{a}は、写真や動画で伝えることで、より多くの方に魅力が届くと感じております。"
+
+
+GENERIC_NAMES = {"my site", "home", "top", "ホーム", "トップ", "トップページ", "index", "untitled"}
+
+
+def display_name(name: str | None) -> str:
+    """件名・宛名用に、サイトのタイトルから宿の名前だけを取り出す"""
+    n = (name or "").strip()
+    n = re.sub(r"【[^】]*】|\[[^\]]*公式[^\]]*\]", "", n)
+    n = re.split(r"\s*[┃│|｜]\s*", n)[0]
+    n = re.sub(r"(?:公式(?:サイト|ホームページ|HP)?|オフィシャルサイト)$", "", n).strip(" 　・-")
+    m = re.search(r"「([^」]{2,20})」", n)
+    if m and len(n) > 15:
+        n = m.group(1)
+    elif len(n) > 20 and re.search(r"[\s　]", n):
+        n = re.split(r"[\s　]+", n)[-1]
+    return "" if n.lower() in GENERIC_NAMES else n
 
 
 def detect_region(text: str) -> str:
@@ -480,6 +498,11 @@ def cmd_collect(a):
 def cmd_enrich(a):
     """収集済みの宛先（送信前）のサイトを開き直して、地域と特徴だけを読み取る"""
     con = db_connect(a.db)
+    for r in con.execute("SELECT id,email FROM companies WHERE status='ready'").fetchall():
+        if any(b in (r["email"] or "").lower() for b in BAD_EMAIL_PARTS):
+            con.execute("UPDATE companies SET status='excluded', note='見本のアドレス（ホームページのひな形）' WHERE id=?", (r["id"],))
+            print(f"除外: {r['email']} は宿の本物の連絡先ではないため送信対象から外しました")
+    con.commit()
     q = "SELECT id,url,name FROM companies WHERE status='ready'" + ("" if a.refresh else " AND features IS NULL")
     rows = con.execute(q).fetchall()
     print(f"{len(rows)} 件のサイトから特徴を読み取ります")
@@ -578,7 +601,7 @@ def render(cfg: dict, template_path: str, row: sqlite3.Row) -> tuple[str, str]:
     if not first.lower().startswith("subject:"):
         sys.exit("テンプレートの1行目は 'Subject: 件名' にしてください")
     s = cfg["sender"]
-    vars_ = defaultdict(str, {**{f"sender_{k}": v for k, v in s.items()}, "company": row["name"] or "ご担当者", "url": row["url"]})
+    vars_ = defaultdict(str, {**{f"sender_{k}": v for k, v in s.items()}, "company": display_name(row["name"]) or "貴館", "url": row["url"]})
     # {sender_intro}: 「会社名の氏名」、会社名（屋号）がなければ「氏名」
     vars_["sender_intro"] = f"{s['company']}の{s['name']}" if s.get("company") else s["name"]
     # 宛先ごとの書き分け（enrich / collect で読み取った地域と特徴を使う）
