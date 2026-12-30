@@ -1000,18 +1000,58 @@ MANUAL_STATUSES = {"ready", "replied", "meeting", "unsubscribed", "excluded"}
 
 
 def last_auto_run() -> dict | None:
-    """send.log から最後の自動送信の開始時刻と、エラーがあったかを読む"""
+    """send.log から最後の自動送信の開始時刻・送信数・途中で止まったかを読む"""
     path = os.path.join(HERE, "send.log")
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.readlines()[-400:]
     starts = [i for i, l in enumerate(lines) if "自動送信を開始" in l]
     if not starts:
         return None
     block = lines[starts[-1]:]
     errs = [l.strip() for l in block if ("失敗" in l or "エラー" in l or "中断" in l)]
-    return {"started": block[0].strip("= \n").replace(" 自動送信を開始", ""), "errors": len(errs), "last_error": errs[-1] if errs else ""}
+    m = re.search(r"今回 (\d+) 件", "".join(block[:3]))
+    return {
+        "started": block[0].strip("= \n").replace(" 自動送信を開始", ""),
+        "finished": any(l.startswith("=====") and "終了" in l for l in block[1:]),
+        "planned": int(m.group(1)) if m else None,
+        "sent": sum(1 for l in block if re.match(r"\[\d+/\d+\] 送信 ", l)),
+        "errors": len(errs), "last_error": errs[-1] if errs else "",
+    }
+
+
+# 失敗の理由が、相手ではなくこちらのネット接続にあると考えられるもの（送り直してよい）
+NET_ERROR_SQL = ("error LIKE '%getaddrinfo%' OR error LIKE '%timed out%' OR error LIKE '%Errno 10060%' "
+                 "OR error LIKE '%Errno 10065%' OR error LIKE '%Errno 11001%' OR error LIKE '%Network is unreachable%' "
+                 "OR error LIKE '%Connection unexpectedly closed%' OR error LIKE '%Connection reset%'")
+TASK_RESULTS = {"0": "正常に終了", "267009": "実行中", "267011": "まだ一度も実行されていない",
+                "-2147023829": "途中で打ち切られた（PCのスリープ・シャットダウンなど）",
+                "-2147020576": "ログオンしていないため実行できなかった", "1": "エラーで終了"}
+
+
+def task_info() -> dict | None:
+    """Windows のタスクスケジューラに登録した自動送信の状態（Windows 以外は None）"""
+    if not sys.platform.startswith("win"):
+        return None
+    import subprocess
+
+    try:
+        r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/V", "/FO", "LIST"],
+                           capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa: BLE001
+        return {"registered": None}
+    if r.returncode != 0:
+        return {"registered": False}
+    keys = {"次回の実行時刻": "next", "Next Run Time": "next", "前回の実行時刻": "last", "Last Run Time": "last",
+            "前回の結果": "result", "Last Result": "result", "状態": "state", "Status": "state"}
+    out = {"registered": True}
+    for line in r.stdout.splitlines():
+        k, _, v = line.partition(":")
+        if k.strip() in keys and keys[k.strip()] not in out:
+            out[keys[k.strip()]] = v.strip()
+    out["result_text"] = TASK_RESULTS.get(out.get("result", ""), out.get("result", ""))
+    return out
 
 
 def dashboard_data(con) -> dict:
@@ -1021,7 +1061,8 @@ def dashboard_data(con) -> dict:
         """SELECT substr(sent_at,1,10) d, COUNT(*) c FROM companies WHERE sent_at IS NOT NULL
            AND sent_at >= date('now','localtime','-29 days') GROUP BY d ORDER BY d""")]
     rows = [dict(r) for r in con.execute(
-        "SELECT id,name,url,email,status,note,collected_at,sent_at,replied_at,error FROM companies ORDER BY id DESC")]
+        "SELECT id,name,url,email,status,note,collected_at,sent_at,replied_at,error,region,features FROM companies ORDER BY id DESC")]
+    bad = " OR ".join("email LIKE ?" for _ in BAD_EMAIL_PARTS)
     return {
         "generated_at": now(),
         "today": dt.date.today().isoformat(),
@@ -1037,6 +1078,13 @@ def dashboard_data(con) -> dict:
         },
         "by_status": by_status,
         "auto": last_auto_run(),
+        "health": {
+            "task": task_info(),
+            "net_failed": one(f"SELECT COUNT(*) FROM companies WHERE status='failed' AND ({NET_ERROR_SQL})"),
+            "bad_ready": one(f"SELECT COUNT(*) FROM companies WHERE status='ready' AND ({bad})", *[f"%{b}%" for b in BAD_EMAIL_PARTS]),
+            "weekday": dt.date.today().weekday(),
+            "now": dt.datetime.now().strftime("%H:%M"),
+        },
         "daily": daily,
         "rows": rows,
     }
@@ -1151,10 +1199,28 @@ def cmd_dashboard(a):
                 return self._redirect("/login?e=out", {"Set-Cookie": "sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
 
             # 独自ヘッダー必須 = 他サイトからのブラウザ経由の書き換えを防ぐ
-            if path != "/api/status" or self.headers.get("X-Outreach") != "1":
+            if path not in ("/api/status", "/api/retry_failed") or self.headers.get("X-Outreach") != "1":
                 return self._send(403, b'{"error":"forbidden"}')
             if not self._user():
                 return self._send(401, b'{"error":"login required"}')
+            if path == "/api/retry_failed":
+                try:
+                    action = json.loads(self._body() or b"{}").get("action")
+                except Exception:
+                    action = None
+                con = db_connect(a.db)
+                if action == "retry":  # ネット切れで失敗したものを送信待ちに戻す
+                    n = con.execute(f"UPDATE companies SET status='ready', error=NULL WHERE status='failed' AND ({NET_ERROR_SQL})").rowcount
+                elif action == "exclude_bad":  # 見本のアドレスを送信対象から外す
+                    bad = " OR ".join("email LIKE ?" for _ in BAD_EMAIL_PARTS)
+                    n = con.execute(f"UPDATE companies SET status='excluded', note='見本のアドレス（ホームページのひな形）' "
+                                    f"WHERE status='ready' AND ({bad})", [f"%{b}%" for b in BAD_EMAIL_PARTS]).rowcount
+                else:
+                    con.close()
+                    return self._send(400, b'{"error":"bad action"}')
+                con.commit()
+                con.close()
+                return self._send(200, json.dumps({"ok": True, "count": n}).encode())
             try:
                 body = json.loads(self._body() or b"{}")
                 cid, status = int(body["id"]), body["status"]

@@ -72,6 +72,16 @@ td.note { color: var(--text-secondary); max-width: 260px; }
 a { color: var(--series-1); }
 details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
 .empty { padding: 32px; text-align: center; color: var(--text-secondary); }
+.checks { display: grid; gap: 8px; }
+.check { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: start; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.check .ic { font-size: 15px; line-height: 1.3; text-align: center; }
+.check .ttl { font-weight: 600; }
+.check .det { color: var(--text-secondary); font-size: 12px; margin-top: 2px; line-height: 1.6; }
+.check.ok .ic { color: var(--good); } .check.warn .ic { color: var(--warning); } .check.bad .ic { color: var(--critical); }
+.check.bad { border-color: var(--critical); } .check.warn { border-color: var(--warning); }
+.summary { font-size: 15px; font-weight: 600; margin-bottom: 10px; }
+code { font-size: 12px; background: var(--grid); padding: 1px 5px; border-radius: 4px; }
 </style>
 </head>
 <body>
@@ -82,6 +92,12 @@ details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary)
     <div class="muted"><span id="auto"></span>　<span id="updated">読み込み中…</span>　<span id="who"></span>　<button id="reload">更新</button>
       <form method="post" action="/logout" style="display:inline"><button type="submit">ログアウト</button></form></div>
   </header>
+
+  <section class="card">
+    <h2>自動送信の状態</h2>
+    <div class="summary" id="health-summary"></div>
+    <div class="checks" id="health"></div>
+  </section>
 
   <section class="kpis" id="kpis"></section>
 
@@ -218,14 +234,15 @@ function renderList() {
     (!q || [r.name, r.email, r.url].some((v) => (v || "").toLowerCase().includes(q))));
   $("count").textContent = `${fmt(rows.length)} 件`;
   const shown = rows.slice(0, 500);
-  $("list").innerHTML = `<tr><th>会社名</th><th>メール</th><th>状態</th><th>送信日</th><th>返信日</th><th>メモ</th><th>状態を変更</th></tr>` +
+  $("list").innerHTML = `<tr><th>会社名</th><th>メール</th><th>地域・特徴</th><th>状態</th><th>送信日</th><th>返信日</th><th>メモ</th><th>状態を変更</th></tr>` +
     (shown.length ? shown.map((r) => `<tr>
       <td>${r.url && !r.url.startsWith("manual:") ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name || r.url)}</a>` : esc(r.name)}</td>
-      <td>${esc(r.email || "－")}</td><td>${badge(r.status)}</td>
+      <td>${esc(r.email || "－")}</td>
+      <td class="note">${esc(r.region || "")}${r.features ? `<br>${esc(r.features.replaceAll(",", "・"))}` : ""}</td><td>${badge(r.status)}</td>
       <td>${esc((r.sent_at || "").slice(0, 10)) || "－"}</td><td>${esc((r.replied_at || "").slice(0, 10)) || "－"}</td>
       <td class="note">${esc(r.error || r.note || "")}</td>
       <td><select data-id="${r.id}" aria-label="状態を変更"><option value="">変更…</option>${MANUAL.filter((s) => s !== r.status).map((s) => `<option value="${s}">${STATUS[s].label}</option>`).join("")}</select></td>
-    </tr>`).join("") : `<tr><td colspan="7" class="empty">該当する会社はありません</td></tr>`);
+    </tr>`).join("") : `<tr><td colspan="8" class="empty">該当する会社はありません</td></tr>`);
   if (rows.length > 500) $("count").textContent += "（先頭500件を表示。検索で絞り込めます）";
   $("list").querySelectorAll("select[data-id]").forEach((s) => s.addEventListener("change", async () => {
     if (!s.value) return;
@@ -234,6 +251,68 @@ function renderList() {
       body: JSON.stringify({ id: +s.dataset.id, status: s.value }) });
     if (res.status === 401) { location.href = "/login?e=expired"; return; }
     if (!res.ok) alert("更新に失敗しました"); await load();
+  }));
+}
+
+function renderHealth(d) {
+  const h = d.health || {}, t = d.totals, au = d.auto, task = h.task;
+  const today = d.today, items = [];
+  const add = (lv, ttl, det, btn) => items.push({ lv, ttl, det, btn });
+  const isWeekday = h.weekday <= 4;
+
+  // 1. 自動送信の登録
+  if (task === null) add("warn", "自動送信の登録状況", "このPCでは確認できません（Windows のPCで開いてください）。");
+  else if (!task || task.registered === false) add("bad", "自動送信が登録されていません", "<code>py outreach.py schedule on --time 10:00</code> で登録してください。");
+  else if (task.registered === null) add("warn", "自動送信の登録状況を読み取れませんでした", "<code>py outreach.py schedule status</code> で確認してください。");
+  else add("ok", "自動送信は登録済み", `次回: ${esc(task.next || "－")}　／　前回: ${esc(task.last || "－")}（${esc(task.result_text || "－")}）`);
+
+  // 2. 今日の送信
+  const lastRunToday = au && au.started.startsWith(today);
+  if (t.sent_today >= d.daily_limit) add("ok", `今日の分は送信済み（${t.sent_today} / ${d.daily_limit}通）`, "明日以降も自動で続きを送ります。");
+  else if (lastRunToday && !au.finished) add("warn", `今日の送信が進行中か、途中で止まっています（${t.sent_today} / ${d.daily_limit}通）`,
+    "送信中はPCを閉じないでください。止まった場合は <code>py outreach.py send --live --log</code> で残りを送れます。");
+  else if (t.sent_today > 0) add("ok", `今日は ${t.sent_today} 通送信しました`, t.ready ? "" : "送信待ちの宛先がなくなりました。");
+  else if (!isWeekday) add("ok", "今日は送信しない曜日です", "平日のみ自動で送信します。");
+  else if (!t.ready) add("warn", "送信待ちの宛先がありません", "送信先を集める（<code>collect</code>）と、自動送信が再開します。");
+  else add("bad", "今日はまだ送信されていません",
+    "PCが起動してログインしている間だけ送信されます。PCを開いたままにするか、<code>py outreach.py send --live --log</code> で今すぐ送れます。");
+
+  // 3. 前回の自動送信が途中で止まっていないか
+  if (au && !lastRunToday && !au.finished) add("warn", `前回（${esc(au.started.replace("T", " ").slice(0, 16))}）の送信が途中で止まりました`,
+    `予定 ${au.planned ?? "?"} 通のうち ${au.sent} 通で終了。PCのスリープやネットの切断が考えられます。残りは次回の送信で送られます。`);
+  else if (au && au.errors) add("warn", `前回の送信でエラーが ${au.errors} 件ありました`, esc(au.last_error));
+
+  // 4. ネット切れで失敗した宛先
+  if (h.net_failed) add("warn", `ネット接続の問題で送れなかった宛先が ${h.net_failed} 件あります`,
+    "相手側の問題ではないので、送信待ちに戻して送り直せます。", { label: "送信待ちに戻す", action: "retry" });
+
+  // 5. 見本のアドレス
+  if (h.bad_ready) add("bad", `見本のアドレス（info@mysite.com など）が ${h.bad_ready} 件、送信待ちに入っています`,
+    "ホームページのひな形のアドレスで、宿の本当の連絡先ではありません。", { label: "送信対象から外す", action: "exclude_bad" });
+
+  // 6. 送信待ちの残り
+  const days = d.daily_limit ? Math.ceil(t.ready / d.daily_limit) : 0;
+  if (t.ready && days <= 5) add("warn", `送信待ちが残り ${t.ready} 件（約${days}日分）です`, "そろそろ送信先を追加しましょう。");
+  else if (t.ready) add("ok", `送信待ちは ${t.ready} 件（約${days}営業日分）`, "");
+
+  const order = { bad: 0, warn: 1, ok: 2 };
+  items.sort((a, b) => order[a.lv] - order[b.lv]);
+  const nb = items.filter((i) => i.lv === "bad").length, nw = items.filter((i) => i.lv === "warn").length;
+  $("health-summary").innerHTML = nb ? `<span style="color:var(--critical)">✕ 対応が必要なことが ${nb} 件あります</span>`
+    : nw ? `<span style="color:var(--warning)">⚠ 確認したほうがよいことが ${nw} 件あります</span>`
+    : `<span style="color:var(--good)">✓ 問題なく動いています</span>`;
+  const icon = { ok: "✓", warn: "⚠", bad: "✕" };
+  $("health").innerHTML = items.map((i) => `<div class="check ${i.lv}"><span class="ic">${icon[i.lv]}</span>
+    <div><div class="ttl">${i.ttl}</div>${i.det ? `<div class="det">${i.det}</div>` : ""}</div>
+    ${i.btn ? `<button data-action="${i.btn.action}">${i.btn.label}</button>` : "<span></span>"}</div>`).join("");
+  $("health").querySelectorAll("button[data-action]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    const res = await fetch("/api/retry_failed", { method: "POST", headers: { "Content-Type": "application/json", "X-Outreach": "1" },
+      body: JSON.stringify({ action: b.dataset.action }) });
+    if (res.status === 401) { location.href = "/login?e=expired"; return; }
+    const j = await res.json().catch(() => ({}));
+    alert(res.ok ? `${j.count} 件を更新しました` : "更新に失敗しました");
+    await load();
   }));
 }
 
@@ -250,7 +329,7 @@ async function load() {
   const sel = $("fstatus"), cur = sel.value;
   sel.innerHTML = `<option value="">すべてのステータス</option>` + Object.keys(DATA.by_status).map((s) => `<option value="${s}">${(STATUS[s] || { label: s }).label}</option>`).join("");
   sel.value = DATA.by_status[cur] ? cur : "";
-  renderKpis(DATA); renderFunnel(DATA); renderStatuses(DATA); renderDaily(DATA); renderList();
+  renderHealth(DATA); renderKpis(DATA); renderFunnel(DATA); renderStatuses(DATA); renderDaily(DATA); renderList();
 }
 $("q").addEventListener("input", renderList);
 $("fstatus").addEventListener("change", renderList);
