@@ -6,3 +6,4 @@ companies.csv
 __pycache__/
 secrets.json
 send.log
+dashboard.ico

@@ -8,6 +8,7 @@
   export    収集結果をCSVに書き出す（確認・手修正用）
   preview   送信される文面を確認する
   send      メールを送信する（--live を付けない限り送信しない）
+  dashboard 見える化ダッシュボードを開く（desktop でデスクトップにアイコンを作れる）
   enrich    収集済みの宛先サイトから、文面の書き分けに使う特徴（地域・温泉・料理など）を読み取る
   unsub     配信停止アドレスを登録する
   status    進捗を表示する
@@ -1243,19 +1244,141 @@ def cmd_dashboard(a):
             con.close()
             self._send(200, b'{"ok":true}')
 
-    srv = ThreadingHTTPServer((a.host, a.port), H)
     url = f"http://127.0.0.1:{a.port}/"
+    try:
+        srv = ThreadingHTTPServer((a.host, a.port), H)
+    except OSError:
+        # すでに起動している（デスクトップのアイコンを2回押したなど）→ 画面だけ開く
+        if dashboard_running(a.port):
+            if not a.no_browser:
+                open_window(url, a.app)
+            return
+        sys.exit(f"ポート {a.port} は別のソフトが使っています。--port 8766 のように別の番号を指定してください")
     print(f"ダッシュボード: {url}  （終了は Ctrl+C）")
     if a.host not in ("127.0.0.1", "localhost"):
         print(f"注意: {a.host} で待ち受けています。同じネットワークの他の端末からも開けます（通信は暗号化されません）。")
     if not a.no_browser:
-        import webbrowser
-
-        webbrowser.open(url)
+        open_window(url, a.app)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+# ---------------------------------------------------------------- デスクトップアプリ化（Windows）
+def dashboard_running(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/login", timeout=2) as r:
+            return r.status == 200 and "営業メール ダッシュボード" in r.read(20000).decode("utf-8", "replace")
+    except Exception:
+        return False
+
+
+def app_browser() -> str | None:
+    """アプリのような専用ウィンドウで開ける Edge / Chrome の場所"""
+    import shutil
+
+    cands = []
+    for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(env)
+        if base:
+            cands += [os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                      os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
+    cands += [shutil.which(n) or "" for n in ("msedge", "google-chrome", "chromium", "chrome")]
+    return next((c for c in cands if c and os.path.exists(c)), None)
+
+
+def open_window(url: str, app: bool) -> None:
+    import subprocess
+    import webbrowser
+
+    exe = app_browser() if app else None
+    if exe:
+        subprocess.Popen([exe, f"--app={url}", "--window-size=1280,900"])
+    else:
+        webbrowser.open(url)
+
+
+def _icon_png(size: int = 64) -> bytes:
+    """ブランド色（赤）の角丸四角に白い封筒を描いたアイコン（PNG）"""
+    import struct
+    import zlib
+
+    red, white = (200, 16, 46, 255), (255, 255, 255, 255)
+    r = size // 6
+    px = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            dx = max(r - x, 0, x - (size - 1 - r)); dy = max(r - y, 0, y - (size - 1 - r))
+            c = red if dx * dx + dy * dy <= r * r else (0, 0, 0, 0)
+            # 封筒: 外枠と、上辺から中央へのV字
+            L, R, T, B = size * 0.2, size * 0.8, size * 0.3, size * 0.7
+            w = max(1.0, size / 26)
+            if L <= x <= R and T <= y <= B:
+                edge = min(x - L, R - x, y - T, B - y) < w
+                mid = (L + R) / 2
+                vy = T + (B - T) * 0.55 * (1 - abs(x - mid) / (mid - L))
+                if edge or abs(y - vy) < w:
+                    c = white
+            row.append(c)
+        px.append(row)
+    raw = b"".join(b"\x00" + bytes(v for p in row for v in p) for row in px)
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def write_icon(path: str) -> None:
+    import struct
+
+    imgs = [(s, _icon_png(s)) for s in (16, 32, 48, 64, 128, 256)]
+    head = struct.pack("<HHH", 0, 1, len(imgs))
+    off = 6 + 16 * len(imgs)
+    dirs, data = b"", b""
+    for s, png in imgs:
+        dirs += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(png), off + len(data))
+        data += png
+    with open(path, "wb") as f:
+        f.write(head + dirs + data)
+
+
+def cmd_desktop(a):
+    """デスクトップに、ダッシュボードを開くアイコンを作る（Windows）"""
+    import subprocess
+
+    if not sys.platform.startswith("win"):
+        sys.exit("この機能は Windows 用です")
+    con = db_connect(a.db)
+    if not con.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+        sys.exit("先にログインユーザーを作成してください:  py outreach.py user add あなたの名前")
+    con.close()
+    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    if not os.path.exists(pyw):
+        pyw = sys.executable
+    icon = os.path.join(HERE, "dashboard.ico")
+    write_icon(icon)
+    script = os.path.abspath(__file__)
+    db = os.path.abspath(a.db)
+    ps = (
+        "$d=[Environment]::GetFolderPath('Desktop');"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d $env:OUT_NAME));"
+        "$s.TargetPath=$env:OUT_PYW;"
+        "$q=[char]34;$s.Arguments=($q+$env:OUT_SCRIPT+$q+' --db '+$q+$env:OUT_DB+$q+' dashboard --app');"
+        "$s.WorkingDirectory=$env:OUT_DIR;$s.IconLocation=$env:OUT_ICON;"
+        "$s.Description='営業メール ダッシュボード';$s.Save();Write-Output (Join-Path $d $env:OUT_NAME)"
+    )
+    env = {**os.environ, "OUT_NAME": f"{a.name}.lnk", "OUT_PYW": pyw, "OUT_SCRIPT": script, "OUT_DB": db,
+           "OUT_DIR": HERE, "OUT_ICON": icon}
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        sys.exit("アイコンを作れませんでした: " + (r.stderr or r.stdout).strip()[:300])
+    print(f"デスクトップにアイコンを作りました: {r.stdout.strip()}")
+    print("ダブルクリックすると、ダッシュボードが専用のウィンドウで開きます。")
+    print("タスクバーに置くには、開いたウィンドウのアイコンを右クリック →「タスクバーにピン留めする」。")
 
 
 # ---------------------------------------------------------------- main
@@ -1316,7 +1439,12 @@ def main():
     p.add_argument("--host", default="127.0.0.1", help="社内の他PCから見る場合は 0.0.0.0")
     p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--app", action="store_true", help="ブラウザのタブではなく、アプリのような専用ウィンドウで開く")
     p.set_defaults(func=cmd_dashboard)
+
+    p = sub.add_parser("desktop", help="デスクトップにダッシュボードのアイコンを作る（Windows）")
+    p.add_argument("--name", default="営業メール ダッシュボード", help="アイコンの名前")
+    p.set_defaults(func=cmd_desktop)
 
     p = sub.add_parser("schedule", help="毎日の自動送信を登録・確認・停止")
     p.add_argument("action", choices=["on", "off", "status"])
