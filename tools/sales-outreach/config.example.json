@@ -2,6 +2,7 @@
   "provider": "resend",
   "from_email": "sales@your-domain.jp",
   "unsubscribe_email": "unsubscribe@your-domain.jp",
+  "brand": "屋号（仮）",
   "goal": 1000,
   "daily_limit": 50,
   "interval_seconds": [30, 90],

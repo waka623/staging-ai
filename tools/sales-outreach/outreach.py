@@ -1107,10 +1107,12 @@ def cmd_dashboard(a):
             cfg = json.load(f)
     goal = int(cfg.get("goal", 1000))
     daily_limit = int(cfg.get("daily_limit", 50))
+    # 画面に出す屋号・サービス名（config.json の "brand"。未設定なら仮の名前）
+    brand = html.escape(str(cfg.get("brand") or "屋号（仮）"))
     with open(os.path.join(HERE, "dashboard.html"), encoding="utf-8") as f:
-        page = f.read().encode()
+        page = f.read().replace("{{BRAND}}", brand).encode()
     with open(os.path.join(HERE, "login.html"), encoding="utf-8") as f:
-        login_page = f.read().encode()
+        login_page = f.read().replace("{{BRAND}}", brand).encode()
 
     SESSION_TTL = 12 * 3600
     sessions: dict[str, tuple[str, float]] = {}  # token -> (user, expires)

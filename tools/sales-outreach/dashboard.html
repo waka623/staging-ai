@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>営業メール ダッシュボード</title>
+<title>{{BRAND}}｜営業メール ダッシュボード</title>
 <style>
 .viz-root {
   color-scheme: light;
@@ -13,8 +13,10 @@
   --grid: #ececea;
   --text-primary: #191919;
   --text-secondary: #666666;
-  --series-1: #257de0;
-  --ramp-1: #0e3d7e; --ramp-2: #1757ac; --ramp-3: #2370cd; --ramp-4: #519ced; --ramp-5: #84b9f3;
+  /* ブランド色（赤）は、ロゴ・見出しの線・ボタン・進捗バーだけに使う。グラフは墨色で、数字を落ち着いて読めるようにする */
+  --brand: #c8102e; --brand-ink: #ffffff; --brand-soft: #fbeaec;
+  --series-1: #3a3a3a;
+  --ramp-1: #1f1f1f; --ramp-2: #3a3a3a; --ramp-3: #5c5c5c; --ramp-4: #828282; --ramp-5: #a8a8a8;
   --ref: #9c9c9c;
   --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --neutral: #9c9c9c; --info: #257de0;
 }
@@ -23,14 +25,24 @@
     color-scheme: dark;
     --bg: #111111; --surface-1: #191919; --border: #2e2e2e; --grid: #262626;
     --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --series-1: #338ced;
-    --ramp-1: #9dc8f7; --ramp-2: #6aabf1; --ramp-3: #338ced; --ramp-4: #2370cd; --ramp-5: #1757ac;
+    --brand: #e5484d; --brand-ink: #ffffff; --brand-soft: #3a1c1e;
+    --series-1: #cfcfcf;
+    --ramp-1: #efefef; --ramp-2: #cfcfcf; --ramp-3: #a8a8a8; --ramp-4: #828282; --ramp-5: #5c5c5c;
     --ref: #666666; --info: #338ced;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; }
-.viz-root { background: var(--bg); color: var(--text-primary); min-height: 100vh; padding: 24px; }
+.viz-root { background: var(--bg); color: var(--text-primary); min-height: 100vh; padding: 0 24px 24px; border-top: 4px solid var(--brand); }
+.viz-root > .wrap { padding-top: 20px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand .mark { width: 36px; height: 36px; border-radius: 8px; background: var(--brand); color: var(--brand-ink);
+  display: grid; place-items: center; font-weight: 700; font-size: 17px; flex: none; }
+.brand .name { font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.2; }
+.brand .sub { font-size: 12px; color: var(--text-secondary); }
+.btn-primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.btn-primary:hover { filter: brightness(1.08); }
+h2 { border-left: 3px solid var(--brand); padding-left: 8px; }
 .wrap { max-width: 1200px; margin: 0 auto; display: grid; gap: 16px; }
 header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 h1 { font-size: 20px; margin: 0; }
@@ -46,7 +58,7 @@ button { cursor: pointer; }
 .kpi .value small { font-size: 14px; font-weight: 500; color: var(--text-secondary); }
 .kpi .sub { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
 .progress { height: 6px; background: var(--grid); border-radius: 3px; margin-top: 8px; overflow: hidden; }
-.progress > div { height: 100%; background: var(--series-1); border-radius: 3px; }
+.progress > div { height: 100%; background: var(--brand); border-radius: 3px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
 .funnel-row { display: grid; grid-template-columns: 96px 1fr 120px; align-items: center; gap: 10px; margin: 8px 0; font-size: 13px; }
@@ -69,7 +81,8 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
 th { position: sticky; top: 0; background: var(--surface-1); color: var(--text-secondary); font-weight: 600; font-size: 12px; }
 td.note { color: var(--text-secondary); max-width: 260px; }
-a { color: var(--series-1); }
+a { color: var(--text-primary); text-decoration-color: var(--ref); text-underline-offset: 2px; }
+a:hover { color: var(--brand); text-decoration-color: var(--brand); }
 details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
 .empty { padding: 32px; text-align: center; color: var(--text-secondary); }
 .checks { display: grid; gap: 8px; }
@@ -79,7 +92,7 @@ details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary)
 .check .ttl { font-weight: 600; }
 .check .det { color: var(--text-secondary); font-size: 12px; margin-top: 2px; line-height: 1.6; }
 .check.ok .ic { color: var(--good); } .check.warn .ic { color: var(--warning); } .check.bad .ic { color: var(--critical); }
-.check.bad { border-color: var(--critical); } .check.warn { border-color: var(--warning); }
+.check.bad { border-color: var(--critical); background: color-mix(in srgb, var(--critical) 5%, var(--surface-1)); } .check.warn { border-color: var(--warning); }
 .summary { font-size: 15px; font-weight: 600; margin-bottom: 10px; }
 code { font-size: 12px; background: var(--grid); padding: 1px 5px; border-radius: 4px; }
 </style>
@@ -88,8 +101,9 @@ code { font-size: 12px; background: var(--grid); padding: 1px 5px; border-radius
 <div class="viz-root">
 <div class="wrap">
   <header>
-    <h1>営業メール ダッシュボード</h1>
-    <div class="muted"><span id="auto"></span>　<span id="updated">読み込み中…</span>　<span id="who"></span>　<button id="reload">更新</button>
+    <div class="brand"><span class="mark" id="brand-mark" aria-hidden="true"></span>
+      <div><div class="name">{{BRAND}}</div><div class="sub">営業メール ダッシュボード</div></div></div>
+    <div class="muted"><span id="auto"></span>　<span id="updated">読み込み中…</span>　<span id="who"></span>　<button id="reload" class="btn-primary">更新</button>
       <form method="post" action="/logout" style="display:inline"><button type="submit">ログアウト</button></form></div>
   </header>
 
@@ -331,6 +345,7 @@ async function load() {
   sel.value = DATA.by_status[cur] ? cur : "";
   renderHealth(DATA); renderKpis(DATA); renderFunnel(DATA); renderStatuses(DATA); renderDaily(DATA); renderList();
 }
+$("brand-mark").textContent = (document.querySelector(".brand .name").textContent.trim()[0] || "営");
 $("q").addEventListener("input", renderList);
 $("fstatus").addEventListener("change", renderList);
 $("reload").addEventListener("click", load);
